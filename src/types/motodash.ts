@@ -1,7 +1,12 @@
 export type VehicleType = 'scooter' | 'underbone' | 'manual';
 export type CoolingType = 'liquid' | 'air';
 export type ThemeMode = 'dark' | 'light';
-export type ActiveTab = 'dashboard' | 'history' | 'maintenance' | 'settings';
+export type ActiveTab =
+  | 'dashboard'
+  | 'history'
+  | 'maintenance'
+  | 'ai'
+  | 'settings';
 export type FuelTimeRange = 'month' | 'year' | 'all';
 export type FuelGradeKey = 'RON_95_V' | 'RON_95_III' | 'E5_RON_92_II';
 export type FuelRegion = 'zone1' | 'zone2';
@@ -214,4 +219,72 @@ export interface FuelSummaryStats {
   monthOverMonthPct: number | null;
   prevMonthFuelCost: number;
   currentMonthFuelCost: number;
+}
+
+export interface ExtractedFuelDraft {
+  recordType: 'fuel';
+  date: string | null; // YYYY-MM-DD or null
+  odo: number | null;
+  totalCost: number | null;
+  liters: number | null;
+  pricePerLiter: number | null;
+  isFullTank: boolean;
+  note: string | null;
+}
+
+export interface ExtractedMaintenanceDraft {
+  recordType: 'maintenance';
+  date: string | null; // YYYY-MM-DD or null
+  odo: number | null;
+  categoryName: string | null;
+  cost: number | null;
+  place: string | null;
+  note: string | null;
+}
+
+export type ExtractedLogDraft = ExtractedFuelDraft | ExtractedMaintenanceDraft;
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  imageThumbnail?: string;
+  imageMeta?: string;
+  modelUsed?: string;
+  logExtract?: ExtractedLogDraft | null;
+  /** Legacy alias kept optional for smooth reading of previously stored localStorage messages */
+  fuelExtract?: Omit<ExtractedFuelDraft, 'recordType'> | null;
+  logActionStatus?: 'saved' | 'dismissed' | null;
+  fuelSavedLogId?: string | null;
+  sourceUserMsgId?: string;
+  createdAt: string;
+}
+
+export interface VehicleAiContext {
+  todayIso: string;
+  vehicleName: string;
+  brand: string;
+  model: string;
+  yearVersion: string;
+  typeLabel: string;
+  coolingLabel: string;
+  plateNumber?: string;
+  currentOdo: number;
+  fuelTankLiters: number | null;
+  engineOilMl: number | null;
+  gearOilMl: number | null;
+  oilSpec: string | null;
+  benchmarkKmPerL: number | null;
+  actualAvgKmPerL: number | null;
+  avgKmPerDay: number | null;
+  fuelGradeLabel: string;
+  fuelRegionLabel: string;
+  maintenanceSummary: {
+    name: string;
+    status: 'overdue' | 'warning' | 'ok';
+    remainingKm: number;
+    nextDueOdo: number;
+    intervalKm: number;
+    predictedDateLabel: string;
+  }[];
 }

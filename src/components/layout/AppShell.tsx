@@ -4,6 +4,7 @@ import {
   History,
   Wrench,
   Settings,
+  Sparkles,
   Plus,
   Sun,
   Moon,
@@ -42,9 +43,15 @@ const NAV_ITEMS: { id: ActiveTab; label: string; subtitle: string; icon: typeof 
     icon: Wrench,
   },
   {
+    id: 'ai',
+    label: 'Trợ lý AI',
+    subtitle: 'MotoAI đọc ảnh hóa đơn, đèn báo lỗi & tư vấn theo đúng xe bạn đang đi',
+    icon: Sparkles,
+  },
+  {
     id: 'settings',
     label: 'Cài đặt',
-    subtitle: 'Tùy chỉnh giao diện và quản lý lưu trữ offline',
+    subtitle: 'Tùy chỉnh giao diện, API Key và quản lý lưu trữ offline',
     icon: Settings,
   },
 ];
@@ -114,8 +121,12 @@ export function AppShell({
   }, [activeVehicle?.schedules, activeVehicle?.currentOdo]);
 
   const currentNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
-  const leftMobileTabs = NAV_ITEMS.slice(0, 2);
-  const rightMobileTabs = NAV_ITEMS.slice(2, 4);
+  const leftMobileTabs = NAV_ITEMS.filter(
+    (n) => n.id === 'dashboard' || n.id === 'history'
+  );
+  const rightMobileTabs = NAV_ITEMS.filter(
+    (n) => n.id === 'maintenance' || n.id === 'settings'
+  );
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -226,6 +237,11 @@ export function AppShell({
                         {urgentMaintenanceCount}
                       </span>
                     )}
+                    {item.id === 'ai' && (
+                      <span className="relative z-10 rounded-md bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-bold text-teal-700 dark:text-teal-300">
+                        AI
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -234,6 +250,20 @@ export function AppShell({
 
           {/* Bottom Theme Toggle */}
           <div className="border-t border-slate-200/80 pt-4 dark:border-[#232936]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai')}
+              aria-label="Mở Trợ lý AI MotoAI"
+              title="Trợ lý AI (MotoAI)"
+              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                activeTab === 'ai'
+                  ? 'border-teal-500 bg-teal-500/15 text-teal-600 ring-1 ring-teal-500/35 dark:border-teal-400 dark:text-teal-300'
+                  : 'border-slate-200/90 bg-white/80 text-teal-600 hover:border-teal-500/40 dark:border-[#232936] dark:bg-[#141821] dark:text-teal-300 dark:hover:bg-[#1B2230]'
+              }`}
+            >
+              <Sparkles className="h-4 w-4" />
+            </button>
+
             <button
               type="button"
               onClick={toggleTheme}
@@ -281,6 +311,20 @@ export function AppShell({
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai')}
+              aria-label="Mở Trợ lý AI MotoAI"
+              title="Trợ lý AI (MotoAI)"
+              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                activeTab === 'ai'
+                  ? 'border-teal-500 bg-teal-500/15 text-teal-600 ring-1 ring-teal-500/35 dark:border-teal-400 dark:text-teal-300'
+                  : 'border-slate-200/90 bg-white/80 text-teal-600 hover:border-teal-500/40 dark:border-[#232936] dark:bg-[#141821] dark:text-teal-300 dark:hover:bg-[#1B2230]'
+              }`}
+            >
+              <Sparkles className="h-4 w-4" />
+            </button>
 
             <button
               type="button"

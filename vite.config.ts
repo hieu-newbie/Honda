@@ -12,6 +12,17 @@ interface VercelNodeHandlerModule {
   ) => Promise<void> | void;
 }
 
+function resolveDevApiModulePath(rawUrl?: string): string | null {
+  const urlPath = (rawUrl ?? '').split('?')[0];
+  if (urlPath === '/api/fuel-price' || urlPath.endsWith('/api/fuel-price')) {
+    return '/api/fuel-price.ts';
+  }
+  if (urlPath === '/api/chat' || urlPath.endsWith('/api/chat')) {
+    return '/api/chat.ts';
+  }
+  return null;
+}
+
 function isFuelPriceApiUrl(rawUrl?: string): boolean {
   const urlPath = (rawUrl ?? '').split('?')[0];
   return urlPath === '/api/fuel-price' || urlPath.endsWith('/api/fuel-price');
@@ -25,11 +36,12 @@ function fuelPriceDevApiPlugin(serverGeminiApiKey?: string): Plugin {
   };
 
   return {
-    name: 'motodash-fuel-price-api',
+    name: 'motodash-dev-api-middleware',
     configureServer(server) {
       server.middlewares.use(
         async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-          if (!isFuelPriceApiUrl(req.url)) {
+          const modulePath = resolveDevApiModulePath(req.url);
+          if (!modulePath) {
             next();
             return;
           }
@@ -39,19 +51,19 @@ function fuelPriceDevApiPlugin(serverGeminiApiKey?: string): Plugin {
           try {
             // Invoke the exact Vercel Serverless Function default handler in Vite dev mode
             const apiModule = (await server.ssrLoadModule(
-              '/api/fuel-price.ts'
+              modulePath
             )) as VercelNodeHandlerModule;
 
             if (typeof apiModule.default !== 'function') {
               throw new Error(
-                'api/fuel-price.ts không export default handler(req, res).'
+                `${modulePath} không export default handler(req, res).`
               );
             }
 
             await apiModule.default(req, res);
           } catch (error) {
             console.error(
-              '[vite-dev-middleware] Lỗi thực thi /api/fuel-price:',
+              `[vite-dev-middleware] Lỗi thực thi ${modulePath}:`,
               error
             );
             if (!res.writableEnded) {
@@ -63,7 +75,7 @@ function fuelPriceDevApiPlugin(serverGeminiApiKey?: string): Plugin {
                   error:
                     error instanceof Error
                       ? error.message
-                      : 'Lỗi nội bộ trên Vite middleware khi xử lý /api/fuel-price.',
+                      : `Lỗi nội bộ trên Vite middleware khi xử lý ${modulePath}.`,
                   fetchedAt: new Date().toISOString(),
                 })
               );

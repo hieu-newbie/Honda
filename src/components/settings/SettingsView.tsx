@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileJson,
   Fuel,
   HardDrive,
   Image as ImageIcon,
+  KeyRound,
   MapPin,
   Moon,
   RefreshCw,
@@ -18,6 +21,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -31,6 +35,13 @@ import type {
   VehicleType,
 } from '../../types/motodash';
 import { useMotoStore } from '../../store/useMotoStore';
+import {
+  clearLocalAiApiKey,
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODEL_PRESETS,
+  loadLocalAiConfig,
+  saveLocalAiConfig,
+} from '../../lib/aiClient';
 import {
   formatBytesCompact,
   getReceiptImageStats,
@@ -63,6 +74,8 @@ import {
 interface SettingsViewProps {
   onOpenVehiclePicker: () => void;
   onOpenGarage: () => void;
+  onOpenAiChat?: () => void;
+  focusAiKeyToken?: number;
   onNotify?: (msg: string) => void;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
@@ -78,6 +91,8 @@ function parseOptionalPositive(raw: string): number | null {
 export function SettingsView({
   onOpenVehiclePicker,
   onOpenGarage,
+  onOpenAiChat,
+  focusAiKeyToken = 0,
   onNotify,
   canInstallPwa = false,
   onInstallPwa,
@@ -105,6 +120,55 @@ export function SettingsView({
   const updatePrefs = useMotoStore((s) => s.updateActiveVehicleFuelPrefs);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const aiConfigSectionRef = useRef<HTMLElement | null>(null);
+  const aiKeyInputRef = useRef<HTMLInputElement | null>(null);
+
+  // BYOK Gemini API Key & Model configuration (stored locally in localStorage only)
+  const initialAiConfig = useMemo(() => loadLocalAiConfig(), []);
+  const [aiApiKeyDraft, setAiApiKeyDraft] = useState(initialAiConfig.apiKey);
+  const [aiModelDraft, setAiModelDraft] = useState(initialAiConfig.model);
+  const [hasSavedApiKey, setHasSavedApiKey] = useState(
+    Boolean(initialAiConfig.apiKey)
+  );
+  const [showApiKey, setShowApiKey] = useState(false);
+
+  useEffect(() => {
+    if (focusAiKeyToken > 0) {
+      aiConfigSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      window.setTimeout(() => {
+        aiKeyInputRef.current?.focus();
+      }, 260);
+    }
+  }, [focusAiKeyToken]);
+
+  const handleSaveAiConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    const saved = saveLocalAiConfig({
+      apiKey: aiApiKeyDraft,
+      model: aiModelDraft || DEFAULT_GEMINI_MODEL,
+    });
+    setAiApiKeyDraft(saved.apiKey);
+    setAiModelDraft(saved.model);
+    setHasSavedApiKey(Boolean(saved.apiKey));
+    onNotify?.(
+      saved.apiKey
+        ? `Đã lưu Gemini API Key cá nhân (model: ${saved.model})`
+        : `Đã lưu model MotoAI: ${saved.model} (dùng /api/chat của server)`
+    );
+  };
+
+  const handleClearAiKey = () => {
+    const saved = clearLocalAiApiKey();
+    setAiApiKeyDraft('');
+    setHasSavedApiKey(false);
+    setShowApiKey(false);
+    onNotify?.(
+      `Đã xóa API Key cá nhân — MotoAI sẽ dùng /api/chat (model: ${saved.model})`
+    );
+  };
 
   // Manual price override UI
   const [manualDraft, setManualDraft] = useState('');
@@ -650,6 +714,169 @@ export function SettingsView({
           </div>
         </section>
       )}
+
+      {/* Gemini API Key & Model Configuration (BYOK + Vercel Server Fallback) */}
+      <section
+        ref={aiConfigSectionRef}
+        id="gemini-api-key-settings"
+        className="moto-card rounded-3xl p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500/20 to-indigo-500/20 text-teal-600 dark:text-teal-300">
+              <KeyRound className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Cấu hình Gemini API Key (MotoAI)
+                </h2>
+                {hasSavedApiKey ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Đang dùng Key cá nhân
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                    Mặc định: Server /api/chat
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Nhập API Key Google AI Studio để dùng MotoAI trực tiếp (hoạt động cả trên GitHub Pages lẫn Vercel). Nếu bỏ trống, app tự dùng endpoint <code className="font-numeric">/api/chat</code> của máy chủ Vercel.
+              </p>
+            </div>
+          </div>
+
+          {onOpenAiChat && (
+            <button
+              type="button"
+              onClick={onOpenAiChat}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-500/15 px-3.5 text-xs font-semibold text-teal-700 transition-colors hover:bg-teal-500/25 dark:text-teal-300 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Mở MotoAI</span>
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveAiConfig} className="mt-4 space-y-4">
+          {/* API Key Input with Show/Hide toggle */}
+          <div>
+            <label
+              htmlFor="gemini-api-key-input"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              Gemini API Key cá nhân (BYOK)
+            </label>
+            <div className="mt-1.5 flex items-center gap-2">
+              <div className="relative flex-1">
+                <input
+                  ref={aiKeyInputRef}
+                  id="gemini-api-key-input"
+                  type={showApiKey ? 'text' : 'password'}
+                  value={aiApiKeyDraft}
+                  onChange={(e) => setAiApiKeyDraft(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="AIzaSy... (để trống nếu dùng key máy chủ Vercel)"
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-11 font-numeric text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0D12] dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((v) => !v)}
+                  aria-label={showApiKey ? 'Ẩn API Key' : 'Hiện API Key'}
+                  title={showApiKey ? 'Ẩn API Key' : 'Hiện API Key'}
+                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {showApiKey ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <p className="mt-2 rounded-xl border border-teal-500/20 bg-teal-500/8 px-3 py-2 text-[11px] leading-relaxed text-teal-800 dark:text-teal-200">
+              Key cá nhân chỉ lưu cục bộ trên trình duyệt của bạn, không gửi đi đâu ngoài máy chủ Google AI. (Cũng không xuất vào file sao lưu JSON.)
+            </p>
+          </div>
+
+          {/* Model Quick Select & Editable Input */}
+          <div>
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Chọn nhanh Model Gemini (hỗ trợ đọc ảnh)
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {GEMINI_MODEL_PRESETS.map((preset) => {
+                const selected = aiModelDraft.trim() === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setAiModelDraft(preset.id)}
+                    className={`flex flex-col justify-between rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                      selected
+                        ? 'border-teal-500 bg-teal-500/12 ring-1 ring-teal-500/30 dark:border-teal-400'
+                        : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-[#0E121A]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        {preset.label}
+                      </span>
+                      <span className="rounded-md bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                        {preset.badge}
+                      </span>
+                    </div>
+                    <span className="mt-1 font-numeric text-[10px] text-slate-500 dark:text-slate-400">
+                      {preset.id}
+                    </span>
+                    <span className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      {preset.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="mt-3 block">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Hoặc sửa tên model thủ công (hỗ trợ hậu tố -preview / phiên bản cụ thể từ Google AI Studio)
+              </span>
+              <input
+                type="text"
+                value={aiModelDraft}
+                onChange={(e) => setAiModelDraft(e.target.value)}
+                placeholder={DEFAULT_GEMINI_MODEL}
+                className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 font-numeric text-xs font-semibold text-slate-900 focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0D12] dark:text-white"
+              />
+            </label>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="submit"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-500 px-4 text-xs font-bold text-slate-950 shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
+            >
+              <Check className="h-4 w-4 stroke-[2.5]" />
+              <span>Lưu cấu hình AI</span>
+            </button>
+
+            {hasSavedApiKey && (
+              <button
+                type="button"
+                onClick={handleClearAiKey}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Xóa key</span>
+              </button>
+            )}
+          </div>
+        </form>
+      </section>
 
       {/* Backup & Restore (.json) */}
       <section className="moto-card rounded-3xl p-5">

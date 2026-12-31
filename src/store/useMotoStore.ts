@@ -34,6 +34,10 @@ import {
   deleteReceiptImage,
   deleteReceiptImagesByVehicle,
 } from '../lib/imageDb';
+import {
+  clearAllChatHistories,
+  clearVehicleChatHistory,
+} from '../lib/aiClient';
 
 interface VehicleOverrides {
   name?: string;
@@ -560,6 +564,7 @@ export const useMotoStore = create<MotoDashState>()(
 
       wipeAllDataForRealUse: () => {
         void clearAllReceiptImages();
+        clearAllChatHistories();
         set(() => {
           const todayIso = new Date().toISOString().slice(0, 10);
           const starterVehicle: Vehicle = {
@@ -616,6 +621,7 @@ export const useMotoStore = create<MotoDashState>()(
         set((state) => {
           if (state.vehicles.length <= 1) return state;
           void deleteReceiptImagesByVehicle(vehicleId);
+          clearVehicleChatHistory(vehicleId);
           const remainingVehicles = state.vehicles.filter((v) => v.id !== vehicleId);
           const nextActiveId =
             state.activeVehicleId === vehicleId

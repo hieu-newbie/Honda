@@ -14,6 +14,7 @@ import { VehicleGarageModal } from './components/vehicle/VehicleGarageModal';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { HistoryView } from './components/history/HistoryView';
 import { MaintenanceView } from './components/maintenance/MaintenanceView';
+import { MotoAiChatView } from './components/ai/MotoAiChatView';
 import { SettingsView } from './components/settings/SettingsView';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -24,9 +25,12 @@ interface BeforeInstallPromptEvent extends Event {
 export function App() {
   const theme = useMotoStore((s) => s.theme);
   const activeTab = useMotoStore((s) => s.activeTab);
+  const setActiveTab = useMotoStore((s) => s.setActiveTab);
   const vehicles = useMotoStore((s) => s.vehicles);
   const activeVehicleId = useMotoStore((s) => s.activeVehicleId);
   const refreshFuelPrices = useMotoStore((s) => s.refreshFuelPrices);
+
+  const [aiSettingsFocusToken, setAiSettingsFocusToken] = useState(0);
 
   // Quick Entry Sheet states (Add / Edit Fuel & Maintenance)
   const [quickEntryOpen, setQuickEntryOpen] = useState(false);
@@ -151,6 +155,11 @@ export function App() {
     setVehiclePickerOpen(true);
   };
 
+  const openAiKeySettings = () => {
+    setActiveTab('settings');
+    setAiSettingsFocusToken((n) => n + 1);
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <AppShell
@@ -187,10 +196,18 @@ export function App() {
                 onNotify={showToast}
               />
             )}
+            {activeTab === 'ai' && (
+              <MotoAiChatView
+                onOpenAiSettings={openAiKeySettings}
+                onNotify={showToast}
+              />
+            )}
             {activeTab === 'settings' && (
               <SettingsView
                 onOpenVehiclePicker={openVehiclePickerReplace}
                 onOpenGarage={() => setGarageOpen(true)}
+                onOpenAiChat={() => setActiveTab('ai')}
+                focusAiKeyToken={aiSettingsFocusToken}
                 onNotify={showToast}
                 canInstallPwa={Boolean(deferredInstallPrompt)}
                 onInstallPwa={() => void handleInstallPwa()}

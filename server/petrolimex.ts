@@ -40,6 +40,9 @@ interface GeminiRawFuelResponse {
   e5Ron92II: { officialTitle?: string; zone1: number; zone2: number };
 }
 
+export const DEFAULT_GEMINI_FUEL_MODEL =
+  process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+
 const PETROLIMEX_SEARCH_PAYLOAD = {
   FilterBy: {
     And: [
@@ -369,7 +372,7 @@ export async function fetchFuelPricesWithGeminiFallback(
   const todayVn = formatVnClock(new Date());
 
   const interaction = await client.interactions.create({
-    model: 'gemini-helium',
+    model: DEFAULT_GEMINI_FUEL_MODEL,
     store: false,
     tools: [{ type: 'google_search' }],
     response_format: {
