@@ -2,18 +2,29 @@ import type {
   ExtractedFuelDraft,
   ExtractedLogDraft,
   ExtractedMaintenanceDraft,
+  MotoAiActionDiffItem,
+  MotoAiActionProposal,
+  MotoAiActionType,
 } from '../types/motodash';
 
-export interface ParsedAiLogExtractResult {
-  /** Clean reply text with any raw motodash_log_extract / motodash_fuel_extract JSON block stripped out */
+export interface ParsedAiDirectiveResult {
+  /** Clean reply text with any raw motodash_log_extract / motodash_fuel_extract / motodash_action block stripped */
   cleanText: string;
-  /** Validated structured fuel or maintenance draft if present & valid, else null */
+  /** Validated structured fuel or maintenance new-record draft, if present */
   extract: ExtractedLogDraft | null;
+  /** Validated system edit/delete action proposal, if present */
+  actionProposal: MotoAiActionProposal | null;
 }
 
-// Unified regex supporting both the new `motodash_log_extract` and legacy `motodash_fuel_extract` blocks
-const UNIFIED_EXTRACT_REGEX =
-  /```[ \t]*(motodash_log_extract|motodash_fuel_extract)[ \t]*\r?\n([\s\S]*?)```/i;
+const DIRECTIVE_BLOCK_REGEX =
+  /```[ \t]*(motodash_action|motodash_log_extract|motodash_fuel_extract)[ \t]*\r?\n([\s\S]*?)```/i;
+
+const VALID_ACTION_TYPES = new Set<MotoAiActionType>([
+  'update_vehicle',
+  'update_schedule',
+  'update_log',
+  'delete_log',
+]);
 
 function parseNumericValue(
   val: unknown,
@@ -26,7 +37,6 @@ function parseNumericValue(
   if (typeof val === 'string') {
     const cleaned = val.trim().replace(/[^\d.,]/g, '');
     if (!cleaned) return null;
-    // Handle Vietnamese thousand dots (e.g. "95.000") vs decimals (e.g. "5.29" / "5,29")
     const normalized = /^\d{1,3}(\.\d{3})+$/.test(cleaned)
       ? cleaned.replace(/\./g, '')
       : cleaned.replace(',', '.');
@@ -54,20 +64,107 @@ function parseCleanString(val: unknown, maxLen: number = 160): string | null {
   return trimmed.length > 0 ? trimmed.slice(0, maxLen) : null;
 }
 
+function parseActionProposalObject(
+  obj: Record<string, unknown>
+): MotoAiActionProposal | null {
+  const rawAction =
+    typeof obj.actionType === 'string'
+      ? (obj.actionType.trim().toLowerCase() as MotoAiActionType)
+      : null;
+
+  if (!rawAction || !VALID_ACTION_TYPES.has(rawAction)) {
+    return null;
+  }
+
+  const targetId = parseCleanString(obj.targetId, 120);
+  if (rawAction !== 'update_vehicle' && !targetId) {
+    return null;
+  }
+
+  const rawCategory =
+    typeof obj.logCategory === 'string'
+      ? obj.logCategory.trim().toLowerCase()
+      : null;
+  const logCategory: 'fuel' | 'maintenance' | null =
+    rawCategory === 'fuel' || rawCategory === 'maintenance'
+      ? rawCategory
+      : null;
+
+  if (
+    (rawAction === 'update_log' || rawAction === 'delete_log') &&
+    !logCategory
+  ) {
+    return null;
+  }
+
+  const rawPayload = obj.payload;
+  const payload: Record<string, unknown> =
+    rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+      ? (rawPayload as Record<string, unknown>)
+      : {};
+
+  if (rawAction !== 'delete_log' && Object.keys(payload).length === 0) {
+    return null;
+  }
+
+  const summary =
+    parseCleanString(obj.summary, 200) ??
+    (rawAction === 'update_vehicle'
+      ? 'Cập nhật thông số xe'
+      : rawAction === 'update_schedule'
+        ? 'Cập nhật hạng mục bảo dưỡng'
+        : rawAction === 'update_log'
+          ? 'Chỉnh sửa bản ghi lịch sử'
+          : 'Xóa bản ghi lịch sử');
+
+  const changes: MotoAiActionDiffItem[] = [];
+  if (Array.isArray(obj.changes)) {
+    for (const item of obj.changes) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const field = parseCleanString(rec.field, 60) ?? 'field';
+      const label = parseCleanString(rec.label, 120) ?? field;
+      const oldValue =
+        rec.oldValue !== undefined && rec.oldValue !== null
+          ? String(rec.oldValue).slice(0, 120)
+          : '—';
+      const newValue =
+        rec.newValue !== undefined && rec.newValue !== null
+          ? String(rec.newValue).slice(0, 120)
+          : '—';
+      changes.push({ field, label, oldValue, newValue });
+    }
+  }
+
+  return {
+    actionType: rawAction,
+    targetId: rawAction === 'update_vehicle' ? null : targetId,
+    logCategory:
+      rawAction === 'update_log' || rawAction === 'delete_log'
+        ? logCategory
+        : null,
+    summary,
+    changes,
+    payload,
+  };
+}
+
 /**
- * Safely extract and strip ```motodash_log_extract (or legacy ```motodash_fuel_extract)
- * from a MotoAI reply. Never throws on malformed JSON — always degrades gracefully to plain text.
+ * Unified, crash-proof parser for MotoAI replies.
+ * Safely strips and parses either:
+ * - ```motodash_action (propose system edit / delete)
+ * - ```motodash_log_extract (or legacy ```motodash_fuel_extract) (new fuel / maintenance record)
  */
 export function parseLogExtractFromAiReply(
   rawReply: string
-): ParsedAiLogExtractResult {
+): ParsedAiDirectiveResult {
   if (!rawReply) {
-    return { cleanText: '', extract: null };
+    return { cleanText: '', extract: null, actionProposal: null };
   }
 
-  const match = UNIFIED_EXTRACT_REGEX.exec(rawReply);
+  const match = DIRECTIVE_BLOCK_REGEX.exec(rawReply);
   if (!match) {
-    return { cleanText: rawReply.trim(), extract: null };
+    return { cleanText: rawReply.trim(), extract: null, actionProposal: null };
   }
 
   const tagName = (match[1] ?? '').toLowerCase();
@@ -82,12 +179,13 @@ export function parseLogExtractFromAiReply(
     parsed = JSON.parse(rawJson);
   } catch (err) {
     console.warn(
-      '[MotoAI] Lỗi JSON.parse khối trích xuất, hiển thị tin nhắn văn bản thường:',
+      `[MotoAI] Lỗi JSON.parse khối ${tagName}, hiển thị văn bản thường:`,
       err
     );
     return {
       cleanText: strippedText || rawReply.trim(),
       extract: null,
+      actionProposal: null,
     };
   }
 
@@ -95,10 +193,23 @@ export function parseLogExtractFromAiReply(
     return {
       cleanText: strippedText || rawReply.trim(),
       extract: null,
+      actionProposal: null,
     };
   }
 
   const obj = parsed as Record<string, unknown>;
+
+  // Branch A: System Action Proposal (`motodash_action`)
+  if (tagName === 'motodash_action') {
+    const actionProposal = parseActionProposalObject(obj);
+    return {
+      cleanText: strippedText || rawReply.trim(),
+      extract: null,
+      actionProposal,
+    };
+  }
+
+  // Branch B: New Record Extraction (`motodash_log_extract` / legacy `motodash_fuel_extract`)
   const rawType =
     typeof obj.recordType === 'string'
       ? obj.recordType.trim().toLowerCase()
@@ -128,7 +239,11 @@ export function parseLogExtractFromAiReply(
       parseCleanString(obj.place, 120) ?? parseCleanString(obj.location, 120);
 
     if (categoryName === null && cost === null && odo === null) {
-      return { cleanText: strippedText || rawReply.trim(), extract: null };
+      return {
+        cleanText: strippedText || rawReply.trim(),
+        extract: null,
+        actionProposal: null,
+      };
     }
 
     const maintExtract: ExtractedMaintenanceDraft = {
@@ -144,10 +259,10 @@ export function parseLogExtractFromAiReply(
     return {
       cleanText: strippedText,
       extract: maintExtract,
+      actionProposal: null,
     };
   }
 
-  // Fuel extraction (both `motodash_log_extract` with recordType="fuel" and legacy `motodash_fuel_extract`)
   const rawTotalCost = parseNumericValue(obj.totalCost ?? obj.cost, false);
   const rawLiters = parseNumericValue(obj.liters, false);
   const rawPrice = parseNumericValue(obj.pricePerLiter, false);
@@ -167,7 +282,11 @@ export function parseLogExtractFromAiReply(
     liters === null &&
     pricePerLiter === null
   ) {
-    return { cleanText: strippedText || rawReply.trim(), extract: null };
+    return {
+      cleanText: strippedText || rawReply.trim(),
+      extract: null,
+      actionProposal: null,
+    };
   }
 
   const fuelExtract: ExtractedFuelDraft = {
@@ -184,5 +303,6 @@ export function parseLogExtractFromAiReply(
   return {
     cleanText: strippedText,
     extract: fuelExtract,
+    actionProposal: null,
   };
 }

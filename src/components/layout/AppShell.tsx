@@ -12,7 +12,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import type { ActiveTab } from '../../types/motodash';
+import type { ActiveTab, Vehicle } from '../../types/motodash';
 import { useMotoStore } from '../../store/useMotoStore';
 import { computeMaintenanceCountdowns } from '../../utils/calculations';
 import { formatKm, getVehicleTypeLabel } from '../../utils/format';
@@ -56,11 +56,71 @@ const NAV_ITEMS: { id: ActiveTab; label: string; subtitle: string; icon: typeof 
   },
 ];
 
-function BrandLogo() {
+/**
+ * Format a concise mobile header vehicle label that preserves both model and year
+ * without mid-word truncation (e.g. "Honda SH Mode 125 (2027)" -> "SH Mode 125 '27").
+ */
+function formatMobileVehicleLabel(vehicle: Vehicle): string {
+  const rawSource =
+    vehicle.model && vehicle.model !== 'Chưa chọn dòng xe'
+      ? vehicle.model
+      : vehicle.name;
+
+  // Extract year from yearLabel, model "(2027)", or yearVersion
+  const yearCandidate =
+    vehicle.yearLabel ||
+    /\((20\d{2}(?:\s*[–-]\s*20\d{2})?)\)/.exec(rawSource)?.[1] ||
+    /(20\d{2}(?:\s*[–-]\s*20\d{2})?)/.exec(vehicle.yearVersion ?? '')?.[1] ||
+    '';
+
+  let shortYear = '';
+  const rangeMatch = /20(\d{2})\s*[–-]\s*20(\d{2})/.exec(yearCandidate);
+  const singleMatch = /20(\d{2})/.exec(yearCandidate);
+  if (rangeMatch) {
+    shortYear = `'${rangeMatch[1]}–${rangeMatch[2]}`;
+  } else if (singleMatch) {
+    shortYear = `'${singleMatch[1]}`;
+  }
+
+  // Strip leading brand name, parenthesized year, and "(Mẫu)"
+  const brandEscaped = vehicle.brand
+    ? vehicle.brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
+  let baseName = rawSource
+    .replace(/\s*\(Mẫu\)\s*/gi, ' ')
+    .replace(/\s*\(20\d{2}(?:\s*[–-]\s*20\d{2})?\)\s*/g, ' ')
+    .replace(/\s*20\d{2}(?:\s*[–-]\s*20\d{2})?\s*$/g, ' ')
+    .trim();
+
+  if (brandEscaped) {
+    baseName = baseName
+      .replace(new RegExp(`^${brandEscaped}\\s+`, 'i'), '')
+      .trim();
+  }
+
+  // Clean up redundant suffixes on ultra-compact screens (e.g. "125 FI" -> keep clean)
+  const label = shortYear ? `${baseName} ${shortYear}` : baseName;
+  return label.trim() || vehicle.name;
+}
+
+function BrandLogo({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="flex shrink-0 items-center gap-2">
-      <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500/20 via-sky-500/15 to-slate-800/30 ring-1 ring-teal-400/35">
-        <svg viewBox="0 0 32 32" className="h-5 w-5" fill="none" aria-hidden="true">
+    <div
+      className={`flex shrink-0 items-center ${
+        compact ? 'gap-1.5 sm:gap-2' : 'gap-2'
+      }`}
+    >
+      <div
+        className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-teal-500/20 via-sky-500/15 to-slate-800/30 ring-1 ring-teal-400/35 ${
+          compact ? 'h-7 w-7 sm:h-9 sm:w-9' : 'h-8 w-8 sm:h-9 sm:w-9'
+        }`}
+      >
+        <svg
+          viewBox="0 0 32 32"
+          className={compact ? 'h-4 w-4 sm:h-5 sm:w-5' : 'h-5 w-5'}
+          fill="none"
+          aria-hidden="true"
+        >
           <path
             d="M6 22C6 15.37 10.48 10 16 10C21.52 10 26 15.37 26 22"
             stroke="currentColor"
@@ -84,10 +144,20 @@ function BrandLogo() {
         </svg>
       </div>
       <div className="leading-none">
-        <span className="text-[15px] sm:text-base font-bold tracking-tight text-slate-950 dark:text-white">
+        <span
+          className={`font-bold tracking-tight text-slate-950 dark:text-white ${
+            compact
+              ? 'text-[13.5px] min-[390px]:text-[14.5px] sm:text-base'
+              : 'text-[15px] sm:text-base'
+          }`}
+        >
           Moto<span className="text-teal-600 dark:text-teal-400">Dash</span>
         </span>
-        <span className="mt-0.5 hidden min-[375px]:block text-[10px] font-medium uppercase tracking-widest text-slate-500 dark:text-slate-400">
+        <span
+          className={`mt-0.5 text-[10px] font-medium uppercase tracking-widest text-slate-500 dark:text-slate-400 ${
+            compact ? 'hidden sm:block' : 'hidden min-[375px]:block'
+          }`}
+        >
           Garage OS
         </span>
       </div>
@@ -252,20 +322,6 @@ export function AppShell({
           <div className="border-t border-slate-200/80 pt-4 dark:border-[#232936]">
             <button
               type="button"
-              onClick={() => setActiveTab('ai')}
-              aria-label="Mở Trợ lý AI MotoAI"
-              title="Trợ lý AI (MotoAI)"
-              className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                activeTab === 'ai'
-                  ? 'border-teal-500 bg-teal-500/15 text-teal-600 ring-1 ring-teal-500/35 dark:border-teal-400 dark:text-teal-300'
-                  : 'border-slate-200/90 bg-white/80 text-teal-600 hover:border-teal-500/40 dark:border-[#232936] dark:bg-[#141821] dark:text-teal-300 dark:hover:bg-[#1B2230]'
-              }`}
-            >
-              <Sparkles className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
               onClick={toggleTheme}
               className="flex min-h-[44px] w-full items-center justify-between rounded-2xl border border-slate-200/90 bg-slate-50 px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#232936] dark:bg-[#0E121A] dark:text-slate-300 dark:hover:bg-[#181F2C] cursor-pointer"
             >
@@ -286,22 +342,23 @@ export function AppShell({
       </aside>
 
       {/* MOBILE STICKY TOP HEADER */}
-      <header className="moto-glass sticky top-0 z-30 border-b px-3 py-2.5 sm:px-4 lg:hidden">
+      <header className="moto-glass sticky top-0 z-30 border-b px-2.5 py-2 sm:px-4 lg:hidden">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-1.5">
-          <BrandLogo />
+          <BrandLogo compact />
 
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:gap-1.5">
             {activeVehicle && (
               <button
                 type="button"
                 onClick={onOpenGarage}
                 aria-label="Chuyển đổi xe trong Garage"
-                className="flex min-h-[44px] min-w-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100/90 px-2 py-1 text-left transition-colors hover:border-teal-500/40 dark:border-[#232936] dark:bg-[#141821] cursor-pointer"
+                title={activeVehicle.name}
+                className="flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-100/90 px-2 py-1 text-left transition-colors hover:border-teal-500/40 sm:px-2.5 dark:border-[#232936] dark:bg-[#141821] cursor-pointer"
               >
-                <span className="h-2 w-2 shrink-0 rounded-full bg-teal-500" />
+                <span className="hidden h-2 w-2 shrink-0 rounded-full bg-teal-500 min-[400px]:block" />
                 <div className="min-w-0 leading-tight">
-                  <span className="block max-w-[88px] min-[390px]:max-w-[110px] truncate text-[11px] font-semibold text-slate-800 dark:text-slate-100">
-                    {activeVehicle.model}
+                  <span className="block truncate text-[11.5px] font-semibold tracking-tight text-slate-900 min-[390px]:text-xs dark:text-slate-100">
+                    {formatMobileVehicleLabel(activeVehicle)}
                   </span>
                   <span className="block whitespace-nowrap font-numeric text-[10px] font-semibold text-teal-600 dark:text-teal-300">
                     {formatKm(activeVehicle.currentOdo)}
@@ -344,7 +401,7 @@ export function AppShell({
 
       {/* MAIN WORKSPACE */}
       <div className="lg:pl-68">
-        <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-4 sm:px-6 lg:px-8 lg:pb-10 lg:pt-7">
+        <main className="pb-mobile-nav mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6 lg:px-8 lg:pt-7">
           {/* Desktop Page Header */}
           <div className="mb-6 hidden items-center justify-between gap-4 lg:flex">
             <div>

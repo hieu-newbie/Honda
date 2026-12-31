@@ -244,6 +244,28 @@ export interface ExtractedMaintenanceDraft {
 
 export type ExtractedLogDraft = ExtractedFuelDraft | ExtractedMaintenanceDraft;
 
+export type MotoAiActionType =
+  | 'update_vehicle'
+  | 'update_schedule'
+  | 'update_log'
+  | 'delete_log';
+
+export interface MotoAiActionDiffItem {
+  field: string;
+  label: string;
+  oldValue: string;
+  newValue: string;
+}
+
+export interface MotoAiActionProposal {
+  actionType: MotoAiActionType;
+  targetId: string | null;
+  logCategory: 'fuel' | 'maintenance' | null;
+  summary: string;
+  changes: MotoAiActionDiffItem[];
+  payload: Record<string, unknown>;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -254,14 +276,51 @@ export interface AiChatMessage {
   logExtract?: ExtractedLogDraft | null;
   /** Legacy alias kept optional for smooth reading of previously stored localStorage messages */
   fuelExtract?: Omit<ExtractedFuelDraft, 'recordType'> | null;
+  actionProposal?: MotoAiActionProposal | null;
   logActionStatus?: 'saved' | 'dismissed' | null;
   fuelSavedLogId?: string | null;
   sourceUserMsgId?: string;
   createdAt: string;
 }
 
+export interface VehicleAiScheduleContext {
+  id: string;
+  name: string;
+  intervalKm: number;
+  lastDoneOdo: number;
+  lastDoneDate: string;
+  enabled: boolean;
+  status: 'overdue' | 'warning' | 'ok' | 'disabled';
+  remainingKm: number;
+  nextDueOdo: number;
+  predictedDateLabel: string;
+}
+
+export interface VehicleAiRecentFuelLog {
+  id: string;
+  date: string;
+  odo: number;
+  totalCost: number;
+  liters: number;
+  pricePerLiter: number;
+  isFullTank: boolean;
+  note?: string;
+}
+
+export interface VehicleAiRecentMaintenanceLog {
+  id: string;
+  date: string;
+  odo: number;
+  categoryName: string;
+  cost: number;
+  scheduleId?: string | null;
+  place?: string;
+  note?: string;
+}
+
 export interface VehicleAiContext {
   todayIso: string;
+  vehicleId: string;
   vehicleName: string;
   brand: string;
   model: string;
@@ -270,6 +329,8 @@ export interface VehicleAiContext {
   coolingLabel: string;
   plateNumber?: string;
   currentOdo: number;
+  fuelType: FuelGradeKey;
+  fuelRegion: FuelRegion;
   fuelTankLiters: number | null;
   engineOilMl: number | null;
   gearOilMl: number | null;
@@ -279,12 +340,7 @@ export interface VehicleAiContext {
   avgKmPerDay: number | null;
   fuelGradeLabel: string;
   fuelRegionLabel: string;
-  maintenanceSummary: {
-    name: string;
-    status: 'overdue' | 'warning' | 'ok';
-    remainingKm: number;
-    nextDueOdo: number;
-    intervalKm: number;
-    predictedDateLabel: string;
-  }[];
+  maintenanceSummary: VehicleAiScheduleContext[];
+  recentFuelLogs: VehicleAiRecentFuelLog[];
+  recentMaintenanceLogs: VehicleAiRecentMaintenanceLog[];
 }

@@ -124,6 +124,17 @@ body {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* Generous bottom clearance on mobile so floating '+' & Bottom Nav never cover the last card */
+.pb-mobile-nav {
+  padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .pb-mobile-nav {
+    padding-bottom: 2.5rem;
+  }
+}
+
 /* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

@@ -35,6 +35,7 @@ import { formatBytesCompact } from '../../lib/imageDb';
 import { formatKm } from '../../utils/format';
 import { LogExtractActionCard } from './LogExtractActionCard';
 import { MarkdownMessage } from './MarkdownMessage';
+import { SystemActionCard } from './SystemActionCard';
 
 interface MotoAiChatViewProps {
   onOpenAiSettings: () => void;
@@ -268,11 +269,14 @@ export function MotoAiChatView({
         role: 'assistant',
         text:
           parsed.cleanText ||
-          (parsed.extract
-            ? 'Tôi đã ghi nhận thông tin giao dịch. Bạn có muốn lưu giao dịch này vào lịch sử không?'
-            : response.reply),
+          (parsed.actionProposal
+            ? 'Tôi đã chuẩn bị đề xuất chỉnh sửa bên dưới. Bạn có muốn tôi áp dụng chỉnh sửa này lên hệ thống không?'
+            : parsed.extract
+              ? 'Tôi đã ghi nhận thông tin giao dịch. Bạn có muốn lưu giao dịch này vào lịch sử không?'
+              : response.reply),
         modelUsed: response.model,
         logExtract: parsed.extract,
+        actionProposal: parsed.actionProposal,
         logActionStatus: null,
         sourceUserMsgId: attached ? userMsg.id : undefined,
         createdAt: new Date().toISOString(),
@@ -499,6 +503,10 @@ export function MotoAiChatView({
                     null
                   : null;
 
+                const activeActionProposal = !isUser
+                  ? msg.actionProposal ?? safeParsed?.actionProposal ?? null
+                  : null;
+
                 const resolvedActionStatus: 'saved' | 'dismissed' | null =
                   msg.logActionStatus ??
                   (msg.fuelSavedLogId ? 'saved' : null);
@@ -619,6 +627,25 @@ export function MotoAiChatView({
                           onNotify={onNotify}
                         />
                       )}
+
+                      {/* System Edit / Delete Confirmation Card (`motodash_action`) */}
+                      {!isUser &&
+                        !activeExtract &&
+                        activeActionProposal &&
+                        activeVehicle && (
+                          <SystemActionCard
+                            proposal={activeActionProposal}
+                            vehicle={activeVehicle}
+                            actionStatus={resolvedActionStatus}
+                            onMarkApplied={() =>
+                              handleUpdateExtractStatus(msg.id, 'saved')
+                            }
+                            onDismiss={() =>
+                              handleUpdateExtractStatus(msg.id, 'dismissed')
+                            }
+                            onNotify={onNotify}
+                          />
+                        )}
                     </div>
                   </motion.div>
                 );
