@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Edit3,
@@ -33,6 +34,7 @@ export function FuelPriceTickerCard({ vehicle }: FuelPriceTickerCardProps) {
   const fuelPrices = useMotoStore((s) => s.fuelPrices);
   const overrides = useMotoStore((s) => s.fuelPriceManualOverrides);
   const status = useMotoStore((s) => s.fuelPriceStatus);
+  const fuelPriceError = useMotoStore((s) => s.fuelPriceError);
   const refreshFuelPrices = useMotoStore((s) => s.refreshFuelPrices);
   const setManualFuelPrice = useMotoStore((s) => s.setManualFuelPrice);
   const clearManualFuelPrice = useMotoStore((s) => s.clearManualFuelPrice);
@@ -100,12 +102,14 @@ export function FuelPriceTickerCard({ vehicle }: FuelPriceTickerCardProps) {
                   Đang dùng giá lưu gần nhất
                 </span>
               ) : table.sourceTier === 'gemini_search_grounding' ? (
-                <span className="rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                  Gemini Search • Petrolimex
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-2.5 w-2.5" />
+                  Đã đồng bộ • Gemini
                 </span>
               ) : (
-                <span className="rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  Petrolimex
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-2.5 w-2.5" />
+                  Đã đồng bộ • Petrolimex
                 </span>
               )}
             </div>
@@ -157,6 +161,15 @@ export function FuelPriceTickerCard({ vehicle }: FuelPriceTickerCardProps) {
             className="overflow-hidden border-t border-slate-200/80 bg-slate-50/70 dark:border-[#232936] dark:bg-[#0E121A]/80"
           >
             <div className="space-y-4 p-4">
+              {isFallback && fuelPriceError && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                  <WifiOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  <span>
+                    Không đồng bộ được từ máy chủ: {fuelPriceError}
+                  </span>
+                </div>
+              )}
+
               {/* Quick Vehicle Fuel Preference */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>

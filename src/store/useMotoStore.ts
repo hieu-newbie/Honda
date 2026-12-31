@@ -656,13 +656,28 @@ export const useMotoStore = create<MotoDashState>()(
         set({ fuelPriceStatus: 'loading', fuelPriceError: null });
 
         try {
-          const res = await fetch('/api/fuel-price', {
+          const endpoint = force
+            ? `/api/fuel-price?refresh=${Date.now()}`
+            : '/api/fuel-price';
+          const res = await fetch(endpoint, {
             method: 'GET',
+            cache: force ? 'no-store' : 'default',
             headers: { Accept: 'application/json' },
           });
 
           if (!res.ok) {
-            throw new Error(`Không thể kết nối máy chủ giá xăng (HTTP ${res.status}).`);
+            let serverDetail = '';
+            try {
+              const errJson = (await res.json()) as { error?: string };
+              if (typeof errJson?.error === 'string' && errJson.error.trim()) {
+                serverDetail = ` — ${errJson.error.trim()}`;
+              }
+            } catch {
+              // ignore non-JSON error body
+            }
+            throw new Error(
+              `Không thể kết nối máy chủ giá xăng (HTTP ${res.status})${serverDetail}`
+            );
           }
 
           const payload: unknown = await res.json();
@@ -680,6 +695,7 @@ export const useMotoStore = create<MotoDashState>()(
             err instanceof Error
               ? err.message
               : 'Không thể cập nhật giá xăng lúc này.';
+          console.warn('[MotoDash] Cập nhật giá xăng thất bại:', message);
           set((prev) => ({
             fuelPrices: prev.fuelPrices ?? FALLBACK_FUEL_PRICES,
             fuelPriceStatus: 'offline_fallback',

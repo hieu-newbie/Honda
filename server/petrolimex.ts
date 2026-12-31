@@ -211,30 +211,77 @@ function matchFuelGrade(obj: PetrolimexCmsObject): FuelGradeKey | null {
   return null;
 }
 
+function extractErrorDetails(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = (err as Error & { cause?: unknown }).cause;
+  if (!cause) return err.message;
+  if (cause instanceof Error) {
+    const code = (cause as Error & { code?: string }).code;
+    return `${err.message} (cause${code ? ` [${code}]` : ''}: ${cause.message})`;
+  }
+  return `${err.message} (cause: ${String(cause)})`;
+}
+
 /**
  * TIER 1: Direct official Petrolimex Vietnam retail price feed.
  */
 export async function fetchPetrolimexFuelPrices(): Promise<FuelPriceApiResponse> {
+  const startedAt = Date.now();
   const xRequest = encodeBase64Url(JSON.stringify(PETROLIMEX_SEARCH_PAYLOAD));
   const endpoint = `https://portals.petrolimex.com.vn/~apis/portals/cms.item/search?x-request=${encodeURIComponent(xRequest)}&language=vi-VN`;
 
-  const response = await fetch(endpoint, {
-    method: 'GET',
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'MotoDash/1.0 (Vietnam Motorcycle Fuel Tracker)',
-      Referer: 'https://www.petrolimex.com.vn/',
-    },
-    signal: AbortSignal.timeout(10000),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Petrolimex API trả về mã lỗi HTTP ${response.status}`);
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'MotoDash/1.0 (Vietnam Motorcycle Fuel Tracker)',
+        Referer: 'https://www.petrolimex.com.vn/',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (networkErr) {
+    const details = extractErrorDetails(networkErr);
+    console.error(
+      `[fuel-price] [TIER 1 NETWORK ERROR] Không thể kết nối Petrolimex sau ${Date.now() - startedAt}ms:`,
+      details
+    );
+    throw new Error(`Lỗi mạng khi gọi Petrolimex: ${details}`);
   }
 
-  const data = (await response.json()) as PetrolimexCmsResponse;
+  const contentType = response.headers.get('content-type') ?? 'unknown';
+  const rawBody = await response.text();
+
+  if (!response.ok) {
+    console.error(
+      `[fuel-price] [TIER 1 HTTP ${response.status}] Content-Type: ${contentType} | Body preview:`,
+      rawBody.slice(0, 300)
+    );
+    throw new Error(
+      `Petrolimex API trả về mã lỗi HTTP ${response.status} (${contentType})`
+    );
+  }
+
+  let data: PetrolimexCmsResponse;
+  try {
+    data = JSON.parse(rawBody) as PetrolimexCmsResponse;
+  } catch (parseErr) {
+    console.error(
+      `[fuel-price] [TIER 1 PARSE ERROR] Không thể parse JSON (Content-Type: ${contentType}) | Preview:`,
+      rawBody.slice(0, 300)
+    );
+    throw new Error(
+      `Lỗi parse dữ liệu từ Petrolimex (nhận ${contentType}): ${extractErrorDetails(parseErr)}`
+    );
+  }
+
   const objects = Array.isArray(data?.Objects) ? data.Objects : [];
   if (objects.length === 0) {
+    console.error(
+      '[fuel-price] [TIER 1 EMPTY] Response JSON không có trường Objects hoặc rỗng. Keys:',
+      Object.keys(data ?? {})
+    );
     throw new Error('Không tìm thấy dữ liệu bảng giá từ Petrolimex.');
   }
 
@@ -252,6 +299,9 @@ export async function fetchPetrolimexFuelPrices(): Promise<FuelPriceApiResponse>
     const zone1 = Number(obj.Zone1Price);
     const zone2 = Number(obj.Zone2Price);
     if (!isSaneVndPrice(zone1) || !isSaneVndPrice(zone2)) {
+      console.warn(
+        `[fuel-price] [TIER 1 SKIP] Giá ngoài biên độ cho "${obj.Title}": zone1=${obj.Zone1Price}, zone2=${obj.Zone2Price}`
+      );
       continue;
     }
 
@@ -265,6 +315,11 @@ export async function fetchPetrolimexFuelPrices(): Promise<FuelPriceApiResponse>
   }
 
   if (!matched.RON_95_V || !matched.RON_95_III || !matched.E5_RON_92_II) {
+    const titlesFound = objects.map((o) => o.Title ?? o.Alias ?? '(no-title)');
+    console.error(
+      '[fuel-price] [TIER 1 SCHEMA MISMATCH] Thiếu mặt hàng bắt buộc. Danh sách nhận được:',
+      titlesFound
+    );
     throw new Error(
       'Cấu trúc dữ liệu Petrolimex thiếu một trong 3 mặt hàng RON 95-V / RON 95-III / E5 RON 92-II.'
     );
@@ -272,6 +327,15 @@ export async function fetchPetrolimexFuelPrices(): Promise<FuelPriceApiResponse>
 
   const { effectiveDate, effectiveIso } = formatVietnamEffectiveDate(
     latestModifiedIso || new Date().toISOString()
+  );
+
+  const elapsedMs = Date.now() - startedAt;
+  console.info(
+    `[fuel-price] [TIER 1 OK - ${elapsedMs}ms] Petrolimex | ` +
+      `RON 95-V: ${matched.RON_95_V.zone1}/${matched.RON_95_V.zone2} | ` +
+      `RON 95-III: ${matched.RON_95_III.zone1}/${matched.RON_95_III.zone2} | ` +
+      `E5 RON 92-II: ${matched.E5_RON_92_II.zone1}/${matched.E5_RON_92_II.zone2} | ` +
+      `Áp dụng: ${effectiveDate}`
   );
 
   return {
@@ -402,27 +466,32 @@ export async function getVietnamFuelPrices(options?: {
   try {
     return await fetchPetrolimexFuelPrices();
   } catch (tier1Error) {
-    const tier1Msg =
-      tier1Error instanceof Error ? tier1Error.message : String(tier1Error);
+    const tier1Msg = extractErrorDetails(tier1Error);
     console.warn(
-      '[fuel-price] Tier 1 (Petrolimex direct) failed, attempting Tier 2 (Gemini Search Grounding):',
+      '[fuel-price] [TIER 1 FAILED] Petrolimex direct failed, attempting Tier 2 (Gemini Search Grounding):',
       tier1Msg
     );
 
     const apiKey = options?.geminiApiKey?.trim();
     if (!apiKey) {
+      console.error(
+        '[fuel-price] [TIER 2 SKIPPED] Chưa cấu hình biến môi trường GEMINI_API_KEY trong .env (server-only).'
+      );
       throw new Error(
         `Tầng 1 (Petrolimex) lỗi: ${tier1Msg}. Chưa cấu hình GEMINI_API_KEY trên server cho tầng dự phòng.`
       );
     }
 
     try {
-      return await fetchFuelPricesWithGeminiFallback(apiKey);
+      const geminiResult = await fetchFuelPricesWithGeminiFallback(apiKey);
+      console.info(
+        `[fuel-price] [TIER 2 OK] Gemini Search Grounding | Áp dụng: ${geminiResult.effectiveDate}`
+      );
+      return geminiResult;
     } catch (tier2Error) {
-      const tier2Msg =
-        tier2Error instanceof Error ? tier2Error.message : String(tier2Error);
+      const tier2Msg = extractErrorDetails(tier2Error);
       console.error(
-        '[fuel-price] Tier 2 (Gemini Search Grounding) also failed:',
+        '[fuel-price] [TIER 2 FAILED] Gemini Search Grounding also failed:',
         tier2Msg
       );
       throw new Error(

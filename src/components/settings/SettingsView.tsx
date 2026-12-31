@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bike,
   Check,
+  CheckCircle2,
   Download,
   Edit3,
   FileJson,
@@ -20,6 +21,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -96,6 +98,7 @@ export function SettingsView({
   const fuelPrices = useMotoStore((s) => s.fuelPrices);
   const overrides = useMotoStore((s) => s.fuelPriceManualOverrides);
   const fuelStatus = useMotoStore((s) => s.fuelPriceStatus);
+  const fuelError = useMotoStore((s) => s.fuelPriceError);
   const refreshFuelPrices = useMotoStore((s) => s.refreshFuelPrices);
   const setManualFuelPrice = useMotoStore((s) => s.setManualFuelPrice);
   const clearManualFuelPrice = useMotoStore((s) => s.clearManualFuelPrice);
@@ -548,22 +551,40 @@ export function SettingsView({
             <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-[#0E121A]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs">
-                  <p className="text-slate-600 dark:text-slate-300">
-                    Đơn giá đang áp dụng cho{' '}
-                    <strong>
-                      {getFuelGradeLabel(grade)} ({getFuelRegionLabel(region)})
-                    </strong>
-                    :{' '}
-                    <strong className="whitespace-nowrap font-numeric text-sm text-teal-600 dark:text-teal-300">
-                      {formatVnd(resolved.price)}/L
-                    </strong>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-slate-600 dark:text-slate-300">
+                      Đơn giá đang áp dụng cho{' '}
+                      <strong>
+                        {getFuelGradeLabel(grade)} ({getFuelRegionLabel(region)})
+                      </strong>
+                      :{' '}
+                      <strong className="whitespace-nowrap font-numeric text-sm text-teal-600 dark:text-teal-300">
+                        {formatVnd(resolved.price)}/L
+                      </strong>
+                    </p>
+                    {fuelStatus === 'offline_fallback' ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                        <WifiOff className="h-2.5 w-2.5" />
+                        Đang dùng giá lưu gần nhất
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        Đã đồng bộ
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     Áp dụng từ {table.effectiveDate}
                     {fuelPrices?.fetchedAt
                       ? ` • Đồng bộ ${formatTimeAgoVi(fuelPrices.fetchedAt)}`
                       : ''}
                   </p>
+                  {fuelStatus === 'offline_fallback' && fuelError && (
+                    <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                      Chi tiết lỗi: {fuelError}
+                    </p>
+                  )}
                 </div>
 
                 {!editingManual ? (

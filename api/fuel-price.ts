@@ -16,10 +16,17 @@ export async function OPTIONS(): Promise<Response> {
 }
 
 export async function GET(): Promise<Response> {
+  const startedAt = Date.now();
+  console.info('[api/fuel-price] <-- GET /api/fuel-price');
+
   try {
     const payload = await getVietnamFuelPrices({
       geminiApiKey: process.env.GEMINI_API_KEY,
     });
+
+    console.info(
+      `[api/fuel-price] --> 200 OK (${payload.sourceTier}, ${Date.now() - startedAt}ms)`
+    );
 
     return new Response(JSON.stringify(payload), {
       status: 200,
@@ -29,7 +36,10 @@ export async function GET(): Promise<Response> {
       },
     });
   } catch (error) {
-    console.error('[api/fuel-price] All fuel price tiers failed:', error);
+    console.error(
+      `[api/fuel-price] --> 502 Bad Gateway (${Date.now() - startedAt}ms):`,
+      error
+    );
     const message =
       error instanceof Error
         ? error.message
