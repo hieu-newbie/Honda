@@ -1,21 +1,39 @@
-import { getVietnamFuelPrices } from '../server/petrolimex';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { getVietnamFuelPrices } from '../server/petrolimex.js';
 
 const CACHE_CONTROL_6H = 'public, s-maxage=21600, stale-while-revalidate=3600';
 
-const BASE_CORS_HEADERS = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-};
-
-export async function OPTIONS(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: BASE_CORS_HEADERS,
-  });
+function setBaseHeaders(res: ServerResponse): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
 }
 
-export async function GET(): Promise<Response> {
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  setBaseHeaders(res);
+
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  if (method !== 'GET') {
+    res.statusCode = 405;
+    res.setHeader('Allow', 'GET, OPTIONS');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(
+      JSON.stringify({
+        error: `Phương thức ${method} không được hỗ trợ. Chỉ chấp nhận GET.`,
+      })
+    );
+    return;
+  }
+
   const startedAt = Date.now();
   console.info('[api/fuel-price] <-- GET /api/fuel-price');
 
@@ -28,13 +46,9 @@ export async function GET(): Promise<Response> {
       `[api/fuel-price] --> 200 OK (${payload.sourceTier}, ${Date.now() - startedAt}ms)`
     );
 
-    return new Response(JSON.stringify(payload), {
-      status: 200,
-      headers: {
-        ...BASE_CORS_HEADERS,
-        'Cache-Control': CACHE_CONTROL_6H,
-      },
-    });
+    res.statusCode = 200;
+    res.setHeader('Cache-Control', CACHE_CONTROL_6H);
+    res.end(JSON.stringify(payload));
   } catch (error) {
     console.error(
       `[api/fuel-price] --> 502 Bad Gateway (${Date.now() - startedAt}ms):`,
@@ -45,18 +59,13 @@ export async function GET(): Promise<Response> {
         ? error.message
         : 'Không thể lấy bảng giá xăng từ nguồn Petrolimex hoặc Gemini dự phòng.';
 
-    return new Response(
+    res.statusCode = 502;
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(
       JSON.stringify({
         error: message,
         fetchedAt: new Date().toISOString(),
-      }),
-      {
-        status: 502,
-        headers: {
-          ...BASE_CORS_HEADERS,
-          'Cache-Control': 'no-store',
-        },
-      }
+      })
     );
   }
 }
