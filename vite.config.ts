@@ -68,8 +68,11 @@ export default defineConfig(({ mode }) => {
   // Server-only env loading (prefix '' loads GEMINI_API_KEY inside Node middleware ONLY;
   // Vite NEVER exposes non-VITE_ variables to client bundles).
   const env = loadEnv(mode, process.cwd(), '');
+  const rawBase = env.VITE_BASE_PATH || process.env.VITE_BASE_PATH || '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
   return {
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -89,8 +92,8 @@ export default defineConfig(({ mode }) => {
           description:
             'Sổ bảo dưỡng xe máy, tính mức tiêu hao nhiên liệu, dự tính tiền đổ xăng & theo dõi chi phí nuôi xe 100% offline-first.',
           lang: 'vi',
-          start_url: '/',
-          scope: '/',
+          start_url: base,
+          scope: base,
           display: 'standalone',
           orientation: 'portrait',
           theme_color: '#0B0D12',
@@ -98,19 +101,19 @@ export default defineConfig(({ mode }) => {
           categories: ['utilities', 'lifestyle', 'finance'],
           icons: [
             {
-              src: '/icons/pwa-192x192.png',
+              src: 'icons/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/icons/pwa-512x512.png',
+              src: 'icons/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/icons/pwa-maskable-512x512.png',
+              src: 'icons/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
