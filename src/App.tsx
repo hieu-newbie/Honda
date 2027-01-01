@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type {
   FuelLog,
   MaintenanceLog,
@@ -49,7 +49,10 @@ export function App() {
   );
 
   // Toast feedback & PWA Install Prompt
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    variant: 'success' | 'error';
+  } | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
@@ -68,20 +71,45 @@ export function App() {
     }
   }, [theme]);
 
-  // Auto-fetch live Vietnam fuel prices on startup (if cache missing or > 6h) & when back online
+  // Auto-fetch live Vietnam fuel prices on startup (after persist hydration if stale > 6h),
+  // when network returns online, or when PWA resumes to foreground after > 6h
   useEffect(() => {
-    void refreshFuelPrices(false);
-    const handleOnline = () => {
+    const triggerBackgroundSync = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
       void refreshFuelPrices(false);
+    };
+
+    let unsubHydration: (() => void) | undefined;
+    if (useMotoStore.persist.hasHydrated()) {
+      triggerBackgroundSync();
+    } else {
+      unsubHydration = useMotoStore.persist.onFinishHydration(() => {
+        triggerBackgroundSync();
+      });
+    }
+
+    const handleOnline = () => {
+      triggerBackgroundSync();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerBackgroundSync();
+      }
     };
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
     };
+
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     return () => {
+      unsubHydration?.();
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener(
         'beforeinstallprompt',
         handleBeforeInstallPrompt
@@ -99,11 +127,11 @@ export function App() {
     setDeferredInstallPrompt(null);
   };
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
+  const showToast = (msg: string, variant: 'success' | 'error' = 'success') => {
+    setToast({ message: msg, variant });
     window.setTimeout(() => {
-      setToastMsg((curr) => (curr === msg ? null : curr));
-    }, 3200);
+      setToast((curr) => (curr?.message === msg ? null : curr));
+    }, 3600);
   };
 
   const resetEntryContext = () => {
@@ -250,15 +278,24 @@ export function App() {
 
       {/* Non-blocking Toast */}
       <AnimatePresence>
-        {toastMsg && (
+        {toast && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-24 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-2xl border border-teal-500/35 bg-slate-950/95 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-md lg:bottom-8"
+            role={toast.variant === 'error' ? 'alert' : 'status'}
+            className={`fixed bottom-24 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-2xl border bg-slate-950/95 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-md lg:bottom-8 ${
+              toast.variant === 'error'
+                ? 'border-rose-500/45'
+                : 'border-teal-500/35'
+            }`}
           >
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-400" />
-            <span className="truncate">{toastMsg}</span>
+            {toast.variant === 'error' ? (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-400" />
+            )}
+            <span className="truncate">{toast.message}</span>
           </motion.div>
         )}
       </AnimatePresence>

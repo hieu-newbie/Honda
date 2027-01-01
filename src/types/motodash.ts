@@ -219,6 +219,7 @@ export interface FuelSummaryStats {
   monthOverMonthPct: number | null;
   prevMonthFuelCost: number;
   currentMonthFuelCost: number;
+  currentMonthFillCount: number;
 }
 
 export interface ExtractedFuelDraft {

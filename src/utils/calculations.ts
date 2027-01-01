@@ -129,11 +129,14 @@ export function computeFuelSummary(
   const avgCostPerFill = fillCount > 0 ? totalCost / fillCount : 0;
   const avgPricePerLiter = totalLiters > 0 ? totalCost / totalLiters : 0;
 
+  const currentMonthFillCount = currentMonthLogs.length;
   const currentMonthFuelCost = currentMonthLogs.reduce((sum, l) => sum + l.totalCost, 0);
   const prevMonthFuelCost = prevMonthLogs.reduce((sum, l) => sum + l.totalCost, 0);
 
+  const hasCurrentMonthData =
+    currentMonthFillCount > 0 && currentMonthFuelCost > 0;
   const monthOverMonthPct =
-    prevMonthFuelCost > 0
+    hasCurrentMonthData && prevMonthFuelCost > 0
       ? ((currentMonthFuelCost - prevMonthFuelCost) / prevMonthFuelCost) * 100
       : null;
 
@@ -146,6 +149,7 @@ export function computeFuelSummary(
     monthOverMonthPct,
     prevMonthFuelCost,
     currentMonthFuelCost,
+    currentMonthFillCount,
   };
 }
 

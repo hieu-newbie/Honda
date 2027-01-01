@@ -16,7 +16,9 @@ const RANGE_OPTIONS: { value: FuelTimeRange; label: string }[] = [
 ];
 
 export function FuelHeroCard({ stats, range, onRangeChange }: FuelHeroCardProps) {
-  const momPct = stats.monthOverMonthPct;
+  const hasCurrentMonthData =
+    stats.currentMonthFillCount > 0 && stats.currentMonthFuelCost > 0;
+  const momPct = hasCurrentMonthData ? stats.monthOverMonthPct : null;
   const isUp = momPct !== null && momPct > 0.05;
   const isDown = momPct !== null && momPct < -0.05;
 
@@ -128,12 +130,17 @@ export function FuelHeroCard({ stats, range, onRangeChange }: FuelHeroCardProps)
         </div>
 
         {/* Month-over-month comparison */}
-        <div className="flex items-center justify-between rounded-2xl border border-slate-200/70 bg-white/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0F131C]/75">
-          <div>
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 bg-white/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0F131C]/75">
+          <div className="min-w-0">
             <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               So với tháng trước
             </p>
-            {momPct !== null ? (
+            {!hasCurrentMonthData ? (
+              <p className="mt-0.5 inline-flex items-center gap-1 rounded-lg bg-slate-500/12 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-700/50 dark:text-slate-300">
+                <Minus className="h-3 w-3 shrink-0 text-slate-400" />
+                <span>Chưa có dữ liệu tháng này</span>
+              </p>
+            ) : momPct !== null ? (
               <div className="mt-0.5 flex items-center gap-1.5">
                 <span
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-numeric text-sm font-semibold ${
@@ -163,8 +170,8 @@ export function FuelHeroCard({ stats, range, onRangeChange }: FuelHeroCardProps)
               </p>
             )}
           </div>
-          {momPct !== null && (
-            <div className="text-right">
+          {stats.prevMonthFuelCost > 0 && (
+            <div className="shrink-0 text-right">
               <p className="text-[11px] text-slate-500 dark:text-slate-400">Tháng trước</p>
               <p className="font-numeric text-xs font-medium text-slate-700 dark:text-slate-300">
                 {formatVnd(stats.prevMonthFuelCost)}

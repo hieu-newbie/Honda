@@ -76,7 +76,8 @@ export function downloadBackupJson(data: MotoDashBackupData): string {
   const jsonText = JSON.stringify(envelope, null, 2);
   const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const dateStamp = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const filename = `motodash-backup-${dateStamp}.json`;
 
   const anchor = document.createElement('a');

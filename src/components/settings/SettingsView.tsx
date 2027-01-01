@@ -76,7 +76,7 @@ interface SettingsViewProps {
   onOpenGarage: () => void;
   onOpenAiChat?: () => void;
   focusAiKeyToken?: number;
-  onNotify?: (msg: string) => void;
+  onNotify?: (msg: string, variant?: 'success' | 'error') => void;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
 }
@@ -341,11 +341,14 @@ export function SettingsView({
       const validation = validateBackupText(text);
       if (!validation.ok) {
         setImportError(validation.error);
+        onNotify?.(`File sao lưu không hợp lệ: ${validation.error}`, 'error');
         return;
       }
       setPendingImport(validation);
     } catch {
-      setImportError('Không thể đọc nội dung file đã chọn.');
+      const msg = 'Không thể đọc nội dung file đã chọn.';
+      setImportError(msg);
+      onNotify?.(msg, 'error');
     }
   };
 
@@ -886,13 +889,13 @@ export function SettingsView({
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Sao lưu &amp; Khôi phục dữ liệu (.json)
+              Lưu trữ Offline-First — Sao lưu &amp; Khôi phục (.json)
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Xuất toàn bộ danh sách xe ({vehicles.length} xe), nhật ký đổ xăng ({fuelLogs.length}) và bảo dưỡng ({maintenanceLogs.length}) ra file JSON để chuyển máy hoặc lưu trữ an toàn. File nhập vào sẽ được kiểm tra cấu trúc hợp lệ trước khi ghi đè.
+              Xuất toàn bộ danh sách xe ({vehicles.length} xe), nhật ký đổ xăng ({fuelLogs.length}), bảo dưỡng ({maintenanceLogs.length}), lịch bảo dưỡng và tùy chọn xăng/vùng giá ra file JSON. File khôi phục sẽ được kiểm tra cấu trúc hợp lệ trước khi thay thế dữ liệu.
             </p>
             <p className="mt-2 rounded-xl border border-indigo-500/20 bg-indigo-500/8 px-3 py-2 text-[11px] leading-relaxed text-indigo-800 dark:text-indigo-200">
-              File sao lưu JSON chỉ chứa dữ liệu chữ và số (không bao gồm ảnh hóa đơn để giữ file nhẹ).
+              File sao lưu JSON chỉ chứa dữ liệu chữ và số (không bao gồm ảnh hóa đơn và tuyệt đối không xuất GEMINI_API_KEY cá nhân để đảm bảo bảo mật).
             </p>
 
             {importError && (
@@ -923,7 +926,7 @@ export function SettingsView({
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-500 px-4 text-xs font-bold text-slate-950 shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
               >
                 <Download className="h-4 w-4" />
-                <span>Xuất file sao lưu (.json)</span>
+                <span>Xuất sao lưu (.json)</span>
               </button>
 
               <button
@@ -932,7 +935,7 @@ export function SettingsView({
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-semibold text-slate-800 transition-colors hover:border-sky-500/50 hover:bg-sky-500/10 dark:border-slate-700 dark:bg-[#0E121A] dark:text-slate-100 cursor-pointer"
               >
                 <Upload className="h-4 w-4 text-sky-500" />
-                <span>Nhập từ file (.json)</span>
+                <span>Khôi phục từ file (.json)</span>
               </button>
 
               <input
@@ -1328,8 +1331,8 @@ export function SettingsView({
                       Ngày xuất: {formatDateVi(pendingImport.exportedAt.slice(0, 10))}
                     </p>
                   )}
-                  <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
-                    Thao tác này sẽ ghi đè toàn bộ dữ liệu hiện có trên máy.
+                  <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Thao tác này sẽ thay thế dữ liệu hiện tại bằng bản sao lưu. Tiếp tục?
                   </p>
                 </div>
               </div>

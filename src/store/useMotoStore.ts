@@ -643,7 +643,14 @@ export const useMotoStore = create<MotoDashState>()(
         const state = get();
         if (state.fuelPriceStatus === 'loading') return;
 
-        if (!force && state.fuelPrices && !isFuelPriceCacheStale(state.fuelPrices)) {
+        // Treat built-in reference fallback (missing sourceTier) as stale when online so live prices load automatically
+        const hasSyncedLiveTable = Boolean(state.fuelPrices?.sourceTier);
+        if (
+          !force &&
+          hasSyncedLiveTable &&
+          state.fuelPrices &&
+          !isFuelPriceCacheStale(state.fuelPrices)
+        ) {
           if (state.fuelPriceStatus === 'idle') {
             set({ fuelPriceStatus: 'cached', fuelPriceError: null });
           }
