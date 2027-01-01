@@ -1,28 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   Bike,
   Bot,
   Camera,
+  History,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
+  MessageSquarePlus,
   Send,
   Settings,
   Sparkles,
-  Trash2,
   User,
   X,
 } from 'lucide-react';
-import type { AiChatMessage, ExtractedLogDraft } from '../../types/motodash';
+import type {
+  AiChatMessage,
+  ChatSession,
+  ExtractedLogDraft,
+} from '../../types/motodash';
 import { useMotoStore } from '../../store/useMotoStore';
 import {
   AI_CONFIG_CHANGED_EVENT,
   clearVehicleChatHistory,
+  createEmptyChatSession,
+  DEFAULT_CHAT_SESSION_TITLE,
+  deriveChatSessionTitle,
   loadLocalAiConfig,
-  loadVehicleChatHistory,
+  loadVehicleChatSessions,
   MotoAiError,
-  saveVehicleChatHistory,
+  saveVehicleChatSessions,
   sendMotoAiMessage,
 } from '../../lib/aiClient';
 import { buildVehicleAiContext } from '../../utils/aiContext';
@@ -33,8 +42,10 @@ import {
 } from '../../utils/aiImage';
 import { formatBytesCompact } from '../../lib/imageDb';
 import { formatKm } from '../../utils/format';
+import { ChatHistoryDrawer } from './ChatHistoryDrawer';
 import { LogExtractActionCard } from './LogExtractActionCard';
 import { MarkdownMessage } from './MarkdownMessage';
+import { MotoAiThinkingBubble } from './MotoAiThinkingBubble';
 import { SystemActionCard } from './SystemActionCard';
 
 interface MotoAiChatViewProps {
@@ -109,27 +120,56 @@ export function MotoAiChatView({
   );
 
   const [aiConfig, setAiConfig] = useState(() => loadLocalAiConfig());
-  const [messages, setMessages] = useState<AiChatMessage[]>(() =>
-    loadVehicleChatHistory(activeVehicle?.id ?? '')
+
+  // Multi-session state per activeVehicleId
+  const initialSessionState = useMemo(
+    () => loadVehicleChatSessions(activeVehicle?.id ?? ''),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
+  const [sessions, setSessions] = useState<ChatSession[]>(
+    initialSessionState.sessions
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(
+    initialSessionState.activeSessionId
+  );
+  const [draftSession, setDraftSession] = useState<ChatSession>(() =>
+    createEmptyChatSession()
+  );
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+
   const [inputText, setInputText] = useState('');
   const [pendingImage, setPendingImage] = useState<CompressedChatImage | null>(
     null
   );
   const [isCompressing, setIsCompressing] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [isSendingWithImage, setIsSendingWithImage] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
   const [chatError, setChatError] = useState<{
     message: string;
     needsSettings: boolean;
   } | null>(null);
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const activeVehicleIdRef = useRef<string>(activeVehicle?.id ?? '');
+  activeVehicleIdRef.current = activeVehicle?.id ?? '';
   // Keep 1024px JPEG Blobs in memory for the current session so 1-tap save attaches high-res receipts to IndexedDB
   const sentImageBlobsRef = useRef<Map<string, Blob>>(new Map());
+
+  const activeSession = useMemo(() => {
+    if (activeSessionId) {
+      const found = sessions.find((s) => s.id === activeSessionId);
+      if (found) return found;
+    }
+    return draftSession;
+  }, [activeSessionId, sessions, draftSession]);
+
+  const messages = activeSession.messages;
 
   // Sync local AI config whenever updated in Settings tab
   useEffect(() => {
@@ -142,17 +182,71 @@ export function MotoAiChatView({
     };
   }, []);
 
-  // Load isolated chat history whenever active vehicle changes
+  // Load isolated multi-session chat state whenever active vehicle changes
   useEffect(() => {
-    setMessages(loadVehicleChatHistory(activeVehicle?.id ?? ''));
+    const loaded = loadVehicleChatSessions(activeVehicle?.id ?? '');
+    setSessions(loaded.sessions);
+    setActiveSessionId(loaded.activeSessionId);
+    setDraftSession(createEmptyChatSession());
+    setHistoryDrawerOpen(false);
     setChatError(null);
     setPendingImage(null);
   }, [activeVehicle?.id]);
 
-  // Smooth auto-scroll on new messages or typing state
+  // Smooth auto-scroll on new messages, session switch, or typing state
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isSending]);
+  }, [messages.length, activeSession.id, isSending]);
+
+  const persistSessions = (
+    nextSessions: ChatSession[],
+    nextActiveId: string | null
+  ) => {
+    if (!activeVehicle?.id) {
+      setSessions(nextSessions);
+      setActiveSessionId(nextActiveId);
+      return;
+    }
+    const saved = saveVehicleChatSessions(activeVehicle.id, {
+      activeSessionId: nextActiveId,
+      sessions: nextSessions,
+    });
+    setSessions(saved.sessions);
+    setActiveSessionId(saved.activeSessionId);
+  };
+
+  const handleStartNewSession = () => {
+    const freshDraft = createEmptyChatSession();
+    setDraftSession(freshDraft);
+    setActiveSessionId(null);
+    setChatError(null);
+    setPendingImage(null);
+    if (activeVehicle?.id) {
+      saveVehicleChatSessions(activeVehicle.id, {
+        activeSessionId: null,
+        sessions,
+      });
+    }
+    window.setTimeout(() => textareaRef.current?.focus(), 80);
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    if (!sessions.some((s) => s.id === sessionId)) return;
+    setChatError(null);
+    setPendingImage(null);
+    persistSessions(sessions, sessionId);
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    const remaining = sessions.filter((s) => s.id !== sessionId);
+    const nextActiveId =
+      activeSessionId === sessionId ? (remaining[0]?.id ?? null) : activeSessionId;
+    if (nextActiveId === null) {
+      setDraftSession(createEmptyChatSession());
+    }
+    persistSessions(remaining, nextActiveId);
+    onNotify?.('Đã xóa phiên trò chuyện');
+  };
 
   const urgentCount = useMemo(
     () =>
@@ -220,6 +314,7 @@ export function MotoAiChatView({
 
     if (!textToSend && !attached) return;
 
+    const nowIso = new Date().toISOString();
     const userMsg: AiChatMessage = {
       id: `msg-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
@@ -227,10 +322,11 @@ export function MotoAiChatView({
         textToSend ||
         'Hãy phân tích hình ảnh này giúp tôi dựa trên thông số xe đang chọn.',
       imageThumbnail: attached?.thumbnailDataUrl,
+      hadImage: Boolean(attached),
       imageMeta: attached
         ? `${attached.width}×${attached.height} • ${formatBytesCompact(attached.sizeBytes)}`
         : undefined,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     if (attached) {
@@ -244,17 +340,46 @@ export function MotoAiChatView({
       }
     }
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
-    if (activeVehicle?.id) {
-      saveVehicleChatHistory(activeVehicle.id, nextMessages);
-    }
+    const vehicleIdAtSend = activeVehicle?.id ?? '';
+    const isExistingSession =
+      activeSessionId !== null &&
+      sessions.some((s) => s.id === activeSessionId);
+    const targetSessionId = isExistingSession
+      ? activeSessionId!
+      : draftSession.id;
+    const baseSession = isExistingSession
+      ? sessions.find((s) => s.id === targetSessionId)!
+      : draftSession;
+
+    const nextMessages = [...baseSession.messages, userMsg];
+    const nextTitle =
+      baseSession.messages.length === 0 ||
+      baseSession.title === DEFAULT_CHAT_SESSION_TITLE
+        ? deriveChatSessionTitle(textToSend, Boolean(attached))
+        : baseSession.title;
+
+    const updatedSessionAfterUser: ChatSession = {
+      ...baseSession,
+      title: nextTitle,
+      updatedAt: nowIso,
+      messages: nextMessages,
+    };
+
+    const sessionsAfterUser = isExistingSession
+      ? sessions.map((s) =>
+          s.id === targetSessionId ? updatedSessionAfterUser : s
+        )
+      : [updatedSessionAfterUser, ...sessions];
+
+    persistSessions(sessionsAfterUser, targetSessionId);
     setInputText('');
     setPendingImage(null);
     setChatError(null);
+    setIsSendingWithImage(Boolean(attached));
     setIsSending(true);
 
     try {
+      // Strictly send ONLY messages from the currently active session + current vehicle context
       const response = await sendMotoAiMessage({
         messages: nextMessages.map((m) => ({ role: m.role, text: m.text })),
         imageBase64: attached?.base64Data ?? null,
@@ -283,9 +408,27 @@ export function MotoAiChatView({
       };
 
       const finalMessages = [...nextMessages, assistantMsg];
-      setMessages(finalMessages);
-      if (activeVehicle?.id) {
-        saveVehicleChatHistory(activeVehicle.id, finalMessages);
+      const latestStored = loadVehicleChatSessions(vehicleIdAtSend);
+      // Do not resurrect the session if user explicitly deleted it or cleared chat mid-request
+      if (latestStored.sessions.some((s) => s.id === targetSessionId)) {
+        const nextSessionsAfterReply = latestStored.sessions.map((s) =>
+          s.id === targetSessionId
+            ? {
+                ...s,
+                updatedAt: assistantMsg.createdAt,
+                messages: finalMessages,
+              }
+            : s
+        );
+
+        const saved = saveVehicleChatSessions(vehicleIdAtSend, {
+          activeSessionId: latestStored.activeSessionId,
+          sessions: nextSessionsAfterReply,
+        });
+        if (vehicleIdAtSend === activeVehicleIdRef.current) {
+          setSessions(saved.sessions);
+          setActiveSessionId(saved.activeSessionId);
+        }
       }
     } catch (err) {
       if (err instanceof MotoAiError) {
@@ -311,22 +454,26 @@ export function MotoAiChatView({
     assistantMsgId: string,
     nextStatus: 'saved' | 'dismissed'
   ) => {
-    setMessages((prev) => {
-      const updated = prev.map((m) =>
-        m.id === assistantMsgId
-          ? {
-              ...m,
-              logActionStatus: nextStatus,
-              fuelSavedLogId:
-                nextStatus === 'saved' ? `saved-${Date.now()}` : m.fuelSavedLogId,
-            }
-          : m
-      );
-      if (activeVehicle?.id) {
-        saveVehicleChatHistory(activeVehicle.id, updated);
-      }
-      return updated;
+    const targetId = activeSession.id;
+    const nextSessions = sessions.map((session) => {
+      if (session.id !== targetId) return session;
+      return {
+        ...session,
+        messages: session.messages.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                logActionStatus: nextStatus,
+                fuelSavedLogId:
+                  nextStatus === 'saved'
+                    ? `saved-${Date.now()}`
+                    : m.fuelSavedLogId,
+              }
+            : m
+        ),
+      };
     });
+    persistSessions(nextSessions, activeSessionId);
   };
 
   const resolveLinkedPhotoBlob = async (
@@ -342,16 +489,19 @@ export function MotoAiChatView({
     return null;
   };
 
-  const handleClearChat = () => {
+  const handleClearAllChats = () => {
     if (activeVehicle?.id) {
       clearVehicleChatHistory(activeVehicle.id);
     }
     sentImageBlobsRef.current.clear();
-    setMessages([]);
+    setSessions([]);
+    setActiveSessionId(null);
+    setDraftSession(createEmptyChatSession());
     setChatError(null);
     setPendingImage(null);
-    setConfirmClearOpen(false);
-    onNotify?.('Đã xóa lịch sử trò chuyện của xe hiện tại');
+    setHistoryDrawerOpen(false);
+    setConfirmClearAllOpen(false);
+    onNotify?.('Đã xóa toàn bộ lịch sử chat của xe hiện tại');
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -367,8 +517,16 @@ export function MotoAiChatView({
       <section className="moto-card rounded-3xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500/20 via-sky-500/20 to-indigo-500/20 text-teal-600 ring-1 ring-teal-500/30 dark:text-teal-300">
-              <Sparkles className="h-5 w-5" />
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500/20 via-sky-500/20 to-indigo-500/20 text-teal-600 ring-1 transition-shadow duration-300 dark:text-teal-300 ${
+                isSending
+                  ? 'ring-cyan-400/60 shadow-[0_0_16px_-2px_rgba(34,211,238,0.45)]'
+                  : 'ring-teal-500/30'
+              }`}
+            >
+              <Sparkles
+                className={`h-5 w-5 ${isSending ? 'motoai-star-spin' : ''}`}
+              />
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -408,38 +566,87 @@ export function MotoAiChatView({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleStartNewSession}
+              aria-label="Cuộc trò chuyện mới"
+              title="Bắt đầu cuộc trò chuyện mới"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-500 to-sky-500 px-3 text-xs font-bold text-slate-950 shadow-sm transition-opacity hover:opacity-95 cursor-pointer"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 stroke-[2.3]" />
+              <span>+ Mới</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHistoryDrawerOpen(true)}
+              aria-label="Mở lịch sử chat"
+              title="Lịch sử các phiên chat"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-teal-500/40 hover:text-teal-700 dark:border-slate-700 dark:bg-[#0E121A] dark:text-slate-200 dark:hover:text-teal-300 cursor-pointer"
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>Lịch sử chat</span>
+              {sessions.length > 0 && (
+                <span className="rounded-md bg-teal-500/15 px-1.5 py-0.5 font-numeric text-[10px] font-bold text-teal-700 dark:text-teal-300">
+                  {sessions.length}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={onOpenAiSettings}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-teal-500/40 hover:text-teal-700 dark:border-slate-700 dark:bg-[#0E121A] dark:text-slate-200 dark:hover:text-teal-300 cursor-pointer"
+              aria-label="Cấu hình API Key"
+              title="Cấu hình Gemini API Key & Model"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:px-3 text-xs font-semibold text-slate-700 transition-colors hover:border-teal-500/40 hover:text-teal-700 dark:border-slate-700 dark:bg-[#0E121A] dark:text-slate-200 dark:hover:text-teal-300 cursor-pointer"
             >
               <Settings className="h-3.5 w-3.5" />
-              <span>API Key</span>
+              <span className="hidden sm:inline">API Key</span>
             </button>
-
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setConfirmClearOpen(true)}
-                aria-label="Xóa đoạn chat"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-600 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:border-slate-700 dark:bg-[#0E121A] dark:text-slate-300 dark:hover:text-rose-400 cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Xóa đoạn chat</span>
-              </button>
-            )}
           </div>
         </div>
+
+        {/* Active session title bar (when viewing an existing conversation) */}
+        {activeSessionId && messages.length > 0 && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <span className="truncate">
+              Phiên đang mở:{' '}
+              <strong className="text-slate-800 dark:text-slate-200">
+                {activeSession.title}
+              </strong>
+            </span>
+            <span className="shrink-0 font-numeric text-[10px]">
+              {messages.length} tin nhắn
+            </span>
+          </div>
+        )}
       </section>
 
-      {/* Main Chat Container */}
-      <section
-        aria-label="Khung trò chuyện MotoAI"
-        className="moto-card flex min-h-[58vh] max-h-[72vh] flex-col overflow-hidden rounded-3xl lg:min-h-[64vh] lg:max-h-[74vh]"
+      {/* Main Chat Container with Ambient Border Glow & Radial Pulse when loading */}
+      <div
+        className="motoai-shell"
+        data-loading={isSending ? 'true' : 'false'}
       >
-        {/* Scrollable Messages Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        {/* 4-edge soft ambient outer halo (300ms fade-in/out) */}
+        <div aria-hidden="true" className="motoai-ambient-halo" />
+
+        {/* Clipped rotating cyan -> emerald -> teal gradient border */}
+        <div className="motoai-border-track shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)]">
+          <div aria-hidden="true" className="motoai-border-spinner" />
+
+          <section
+            aria-label="Khung trò chuyện MotoAI"
+            aria-busy={isSending}
+            className="relative z-10 flex min-h-[58vh] max-h-[72vh] flex-col overflow-hidden rounded-[calc(1.5rem-1.5px)] bg-white shadow-[inset_0_1px_0_0_var(--border-highlight)] dark:bg-[#141821] lg:min-h-[64vh] lg:max-h-[74vh]"
+          >
+            {/* Ambient radial glow layer pulsing softly (opacity 0.08 -> 0.18) while waiting */}
+            <div aria-hidden="true" className="motoai-ambient-layer">
+              <div className="motoai-ambient-orb" />
+            </div>
+
+            {/* Scrollable Messages Area */}
+            <div className="relative z-10 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
           {messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-6 text-center">
               <div className="flex h-14 w-14 items-center justify-center rounded-3xl bg-gradient-to-br from-teal-500/20 via-sky-500/15 to-slate-800/20 text-teal-500 ring-1 ring-teal-500/30 dark:text-teal-300">
@@ -530,9 +737,13 @@ export function MotoAiChatView({
                 return (
                   <motion.div
                     key={msg.id}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.18 }}
+                    initial={
+                      prefersReducedMotion
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: 10, scale: 0.985 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
                     className={`flex items-start gap-2.5 ${
                       isUser ? 'flex-row-reverse' : 'flex-row'
                     }`}
@@ -565,7 +776,7 @@ export function MotoAiChatView({
                             : 'rounded-tl-md border border-slate-200/90 bg-slate-50/90 text-slate-800 dark:border-[#232936] dark:bg-[#0E121A] dark:text-slate-200'
                         }`}
                       >
-                        {msg.imageThumbnail && (
+                        {msg.imageThumbnail ? (
                           <button
                             type="button"
                             onClick={() => setLightboxImageUrl(msg.imageThumbnail!)}
@@ -582,7 +793,14 @@ export function MotoAiChatView({
                               </span>
                             )}
                           </button>
-                        )}
+                        ) : msg.hadImage ? (
+                          <div className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-teal-500/25 bg-teal-500/10 px-2.5 py-1 text-[11px] font-medium text-teal-800 dark:text-teal-200">
+                            <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              [Đã gửi 1 ảnh{msg.imageMeta ? ` • ${msg.imageMeta}` : ''}]
+                            </span>
+                          </div>
+                        ) : null}
 
                         {isUser ? (
                           <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed">
@@ -651,26 +869,16 @@ export function MotoAiChatView({
                 );
               })}
 
-              {/* Typing Indicator */}
-              {isSending && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex items-start gap-2.5"
-                >
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/12 text-teal-600 dark:text-teal-300">
-                    <Bot className="h-4 w-4" />
-                  </span>
-                  <div className="flex items-center gap-2 rounded-2xl rounded-tl-md border border-slate-200/90 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#232936] dark:bg-[#0E121A] dark:text-slate-300">
-                    <span className="flex items-center gap-1">
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-teal-500 [animation-delay:-0.25s]" />
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-teal-400 [animation-delay:-0.12s]" />
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-sky-400" />
-                    </span>
-                    <span>MotoAI đang phân tích...</span>
-                  </div>
-                </motion.div>
-              )}
+              {/* Contextual Thinking Bubble with Rotating Star & Shimmer Skeleton */}
+              <AnimatePresence initial={false}>
+                {isSending && (
+                  <MotoAiThinkingBubble
+                    key="motoai-thinking"
+                    hasImage={isSendingWithImage}
+                    vehicleName={activeVehicle?.name}
+                  />
+                )}
+              </AnimatePresence>
 
               <div ref={messagesEndRef} />
             </div>
@@ -684,7 +892,7 @@ export function MotoAiChatView({
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
-              className="border-t border-rose-500/25 bg-rose-500/10 px-4 py-3"
+              className="relative z-10 border-t border-rose-500/25 bg-rose-500/10 px-4 py-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-2.5">
                 <div className="flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
@@ -716,8 +924,9 @@ export function MotoAiChatView({
           )}
         </AnimatePresence>
 
-        {/* Composer Footer */}
-        <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/90 p-3 sm:p-4 dark:border-[#232936] dark:bg-[#10141C]">
+        {/* Composer Footer with Animated Cyan -> Emerald -> Teal Accent Sweep */}
+        <div className="motoai-composer-bar relative z-10 shrink-0 border-t border-slate-200/80 bg-slate-50/90 p-3 sm:p-4 dark:border-[#232936] dark:bg-[#10141C]">
+          <span aria-hidden="true" className="motoai-composer-sweep" />
           {/* Attached Image Preview Strip */}
           <AnimatePresence initial={false}>
             {(pendingImage || isCompressing) && (
@@ -795,7 +1004,11 @@ export function MotoAiChatView({
               onPaste={handlePaste}
               placeholder='VD: "Hôm nay đổ xăng 80k", "Thay nhớt 150k ở HEAD" hoặc dán ảnh (Ctrl+V)...'
               aria-label="Nhập câu hỏi cho MotoAI"
-              className="max-h-32 min-h-[46px] flex-1 resize-none rounded-2xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none dark:border-slate-700 dark:bg-[#0B0D12] dark:text-white"
+              className={`max-h-32 min-h-[46px] flex-1 resize-none rounded-2xl border bg-white px-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-400 transition-[border-color,box-shadow] duration-300 focus:border-teal-500 focus:outline-none dark:bg-[#0B0D12] dark:text-white ${
+                isSending
+                  ? 'border-teal-500/55 shadow-[0_0_16px_-4px_rgba(34,211,238,0.32)] dark:border-cyan-400/45'
+                  : 'border-slate-200 dark:border-slate-700'
+              }`}
             />
 
             <button
@@ -817,11 +1030,26 @@ export function MotoAiChatView({
             </button>
           </div>
         </div>
-      </section>
+          </section>
+        </div>
+      </div>
 
-      {/* Clear Chat Confirmation Modal */}
+      {/* Multi-session Chat History Drawer */}
+      <ChatHistoryDrawer
+        open={historyDrawerOpen}
+        vehicleName={activeVehicle?.name ?? 'Xe của tôi'}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        onClose={() => setHistoryDrawerOpen(false)}
+        onSelectSession={handleSelectSession}
+        onNewSession={handleStartNewSession}
+        onDeleteSession={handleDeleteSession}
+        onRequestClearAll={() => setConfirmClearAllOpen(true)}
+      />
+
+      {/* Clear All Chat History Confirmation Modal */}
       <AnimatePresence>
-        {confirmClearOpen && (
+        {confirmClearAllOpen && (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center p-4"
             role="dialog"
@@ -832,7 +1060,7 @@ export function MotoAiChatView({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setConfirmClearOpen(false)}
+              onClick={() => setConfirmClearAllOpen(false)}
               className="fixed inset-0 bg-black/65 backdrop-blur-sm"
             />
             <motion.div
@@ -845,26 +1073,26 @@ export function MotoAiChatView({
                 id="clear-chat-title"
                 className="text-base font-bold text-slate-950 dark:text-white"
               >
-                Xóa đoạn trò chuyện này?
+                Xóa tất cả lịch sử chat?
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Toàn bộ tin nhắn MotoAI của xe{' '}
-                <strong>{activeVehicle?.name}</strong> sẽ được xóa khỏi trình duyệt. Dữ liệu xăng và bảo dưỡng không bị ảnh hưởng.
+                Toàn bộ <strong>{sessions.length} phiên trò chuyện</strong> MotoAI của xe{' '}
+                <strong>{activeVehicle?.name}</strong> sẽ bị xóa khỏi trình duyệt. Dữ liệu xăng và bảo dưỡng không bị ảnh hưởng.
               </p>
               <div className="mt-5 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmClearOpen(false)}
+                  onClick={() => setConfirmClearAllOpen(false)}
                   className="min-h-[44px] rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="button"
-                  onClick={handleClearChat}
+                  onClick={handleClearAllChats}
                   className="min-h-[44px] rounded-xl bg-rose-500 px-4 text-xs font-bold text-white shadow-sm hover:bg-rose-600 cursor-pointer"
                 >
-                  Xóa đoạn chat
+                  Xóa tất cả
                 </button>
               </div>
             </motion.div>

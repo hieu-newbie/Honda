@@ -150,3 +150,278 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+/* ============================================================================
+   MotoAI Loading Ambient Effects (GPU-accelerated: transform / opacity / bg-pos)
+   ============================================================================ */
+
+@keyframes motoai-border-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes motoai-ambient-breathe {
+  0%,
+  100% {
+    opacity: 0.08;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.18;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes motoai-shimmer-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes motoai-composer-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes motoai-star-orbit {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+/* Outer shell holding soft 4-edge ambient halo + clipped spinning border */
+.motoai-shell {
+  position: relative;
+  border-radius: 1.5rem;
+}
+
+.motoai-ambient-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+  box-shadow:
+    0 0 22px -4px rgba(13, 148, 136, 0.24),
+    0 0 38px -10px rgba(2, 132, 199, 0.18);
+}
+
+.dark .motoai-ambient-halo {
+  box-shadow:
+    0 0 26px -4px rgba(34, 211, 238, 0.34),
+    0 0 46px -10px rgba(16, 185, 129, 0.28),
+    0 0 14px -3px rgba(20, 184, 166, 0.36);
+}
+
+.motoai-shell[data-loading="true"] .motoai-ambient-halo {
+  opacity: 1;
+}
+
+/* Clipped border track so spinning conic gradient NEVER causes horizontal overflow */
+.motoai-border-track {
+  position: relative;
+  border-radius: inherit;
+  padding: 1.5px;
+  overflow: hidden;
+  background-color: var(--border-subtle);
+  transition: background-color 300ms ease-out;
+}
+
+.motoai-shell[data-loading="true"] .motoai-border-track {
+  background-color: rgba(20, 184, 166, 0.22);
+}
+
+.motoai-border-spinner {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.motoai-shell[data-loading="true"] .motoai-border-spinner {
+  opacity: 1;
+}
+
+.motoai-border-spinner::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(220%, 150vh);
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    rgba(20, 184, 166, 0.12) 0deg,
+    rgba(56, 189, 248, 0.45) 55deg,
+    #22d3ee 115deg,
+    #10b981 180deg,
+    #14b8a6 245deg,
+    rgba(56, 189, 248, 0.35) 305deg,
+    rgba(20, 184, 166, 0.12) 360deg
+  );
+  transform: translate(-50%, -50%) rotate(0deg);
+  animation: motoai-border-spin 3.2s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.motoai-shell[data-loading="true"] .motoai-border-spinner::before {
+  animation-play-state: running;
+}
+
+/* Soft breathing radial aura inside chat body (opacity 0.08 -> 0.18) */
+.motoai-ambient-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+}
+
+.motoai-shell[data-loading="true"] .motoai-ambient-layer {
+  opacity: 1;
+}
+
+.motoai-ambient-orb {
+  position: absolute;
+  inset: 0;
+  opacity: 0.12;
+  background:
+    radial-gradient(
+      68% 44% at 50% 0%,
+      rgba(34, 211, 238, 0.85) 0%,
+      rgba(20, 184, 166, 0.42) 44%,
+      transparent 76%
+    ),
+    radial-gradient(
+      76% 48% at 18% 92%,
+      rgba(16, 185, 129, 0.8) 0%,
+      rgba(20, 184, 166, 0.36) 46%,
+      transparent 78%
+    );
+  animation: motoai-ambient-breathe 3.6s ease-in-out infinite;
+  animation-play-state: paused;
+  will-change: opacity, transform;
+}
+
+.motoai-shell[data-loading="true"] .motoai-ambient-orb {
+  animation-play-state: running;
+}
+
+/* Animated cyan -> emerald -> teal top accent sweep & border glow on composer bar */
+.motoai-composer-bar {
+  position: relative;
+}
+
+.motoai-composer-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease-out;
+  background: linear-gradient(
+    90deg,
+    rgba(20, 184, 166, 0.05) 0%,
+    #22d3ee 28%,
+    #10b981 52%,
+    #14b8a6 76%,
+    rgba(20, 184, 166, 0.05) 100%
+  );
+  background-size: 220% 100%;
+  animation: motoai-composer-flow 2.4s linear infinite;
+  animation-play-state: paused;
+  will-change: background-position, opacity;
+}
+
+.motoai-shell[data-loading="true"] .motoai-composer-sweep {
+  opacity: 1;
+  animation-play-state: running;
+}
+
+/* Thinking bubble horizontal shimmer skeleton bars */
+.motoai-shimmer-bar {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: rgba(148, 163, 184, 0.22);
+}
+
+.dark .motoai-shimmer-bar {
+  background-color: rgba(148, 163, 184, 0.14);
+}
+
+.motoai-shimmer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(34, 211, 238, 0.34) 45%,
+    rgba(16, 185, 129, 0.42) 60%,
+    transparent 100%
+  );
+  transform: translateX(-120%);
+  animation: motoai-shimmer-sweep 1.65s ease-in-out infinite;
+  will-change: transform;
+}
+
+.motoai-shimmer-delay-1::after {
+  animation-delay: 0.18s;
+}
+
+.motoai-shimmer-delay-2::after {
+  animation-delay: 0.36s;
+}
+
+.motoai-star-spin {
+  animation: motoai-star-orbit 4.8s linear infinite;
+  will-change: transform;
+}
+
+/* Respect OS/device reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .motoai-border-spinner::before,
+  .motoai-ambient-orb,
+  .motoai-composer-sweep,
+  .motoai-shimmer-bar::after,
+  .motoai-star-spin {
+    animation: none !important;
+  }
+
+  .motoai-ambient-orb {
+    opacity: 0.1;
+  }
+
+  .motoai-shimmer-bar::after {
+    opacity: 0;
+  }
+}

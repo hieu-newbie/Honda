@@ -1,4 +1,9 @@
-import type { AiChatMessage, VehicleAiContext } from '../types/motodash';
+import type {
+  AiChatMessage,
+  ChatSession,
+  VehicleAiContext,
+  VehicleChatSessionsState,
+} from '../types/motodash';
 import { buildClientSystemInstruction } from '../utils/aiContext';
 
 export const AI_CONFIG_STORAGE_KEY = 'motodash-ai-config-v1';
@@ -110,8 +115,197 @@ export function clearLocalAiApiKey(): LocalAiConfig {
   return saveLocalAiConfig({ apiKey: '' });
 }
 
-type StoredChatsMap = Record<string, AiChatMessage[]>;
-const MAX_STORED_MESSAGES_PER_VEHICLE = 24;
+export const DEFAULT_CHAT_SESSION_TITLE = 'Cuộc trò chuyện mới';
+export const MAX_SESSIONS_PER_VEHICLE = 20;
+const MAX_MESSAGES_PER_SESSION = 30;
+const MAX_THUMBNAIL_DATA_URL_CHARS = 32_000; // Keep localStorage thumbnails ultra-light (~24 KB)
+const SESSIONS_WITH_THUMBNAILS_KEPT = 3;
+
+type StoredVehicleChatsEntry = VehicleChatSessionsState | AiChatMessage[];
+type StoredChatsMap = Record<string, StoredVehicleChatsEntry>;
+
+export function createEmptyChatSession(): ChatSession {
+  const now = new Date().toISOString();
+  return {
+    id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: DEFAULT_CHAT_SESSION_TITLE,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+}
+
+/**
+ * Derive a concise session title (35-40 chars) from the first user message.
+ */
+export function deriveChatSessionTitle(
+  firstUserText: string,
+  hadImage: boolean = false
+): string {
+  const cleaned = firstUserText.replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return hadImage ? 'Phân tích hình ảnh' : DEFAULT_CHAT_SESSION_TITLE;
+  }
+  const MAX_LEN = 38;
+  if (cleaned.length <= MAX_LEN) {
+    return cleaned;
+  }
+  const slice = cleaned.slice(0, MAX_LEN);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= 22 ? slice.slice(0, lastSpace) : slice;
+  return `${cut.trimEnd()}…`;
+}
+
+function sanitizeMessageForStorage(
+  msg: AiChatMessage,
+  keepThumbnail: boolean
+): AiChatMessage {
+  const hadImage = Boolean(msg.hadImage || msg.imageThumbnail);
+  const safeThumb =
+    keepThumbnail &&
+    typeof msg.imageThumbnail === 'string' &&
+    msg.imageThumbnail.length <= MAX_THUMBNAIL_DATA_URL_CHARS
+      ? msg.imageThumbnail
+      : undefined;
+
+  return {
+    ...msg,
+    hadImage: hadImage || undefined,
+    imageThumbnail: safeThumb,
+  };
+}
+
+/**
+ * Normalize sessions: sort newest-first by `updatedAt`, cap to 20 sessions per vehicle,
+ * cap messages per session, and prune heavy/older base64 thumbnails to keep localStorage safe.
+ */
+export function normalizeVehicleChatState(
+  state: VehicleChatSessionsState,
+  stripAllThumbnails: boolean = false
+): VehicleChatSessionsState {
+  const validSessions = (state.sessions ?? [])
+    .filter(
+      (s): s is ChatSession =>
+        Boolean(s) &&
+        typeof s.id === 'string' &&
+        Array.isArray(s.messages) &&
+        s.messages.length > 0
+    )
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_SESSIONS_PER_VEHICLE)
+    .map((session, sessionIdx) => {
+      const allowThumbInSession =
+        !stripAllThumbnails && sessionIdx < SESSIONS_WITH_THUMBNAILS_KEPT;
+      const trimmedMessages = session.messages
+        .slice(-MAX_MESSAGES_PER_SESSION)
+        .map((msg, msgIdx, arr) =>
+          sanitizeMessageForStorage(
+            msg,
+            allowThumbInSession && msgIdx >= arr.length - 4
+          )
+        );
+
+      const firstUserMsg = trimmedMessages.find((m) => m.role === 'user');
+      const normalizedTitle =
+        session.title && session.title !== DEFAULT_CHAT_SESSION_TITLE
+          ? session.title
+          : firstUserMsg
+            ? deriveChatSessionTitle(
+                firstUserMsg.text,
+                Boolean(firstUserMsg.hadImage || firstUserMsg.imageThumbnail)
+              )
+            : DEFAULT_CHAT_SESSION_TITLE;
+
+      return {
+        ...session,
+        title: normalizedTitle,
+        messages: trimmedMessages,
+      };
+    });
+
+  const activeExists =
+    state.activeSessionId !== null &&
+    validSessions.some((s) => s.id === state.activeSessionId);
+
+  return {
+    activeSessionId: activeExists ? state.activeSessionId : null,
+    sessions: validSessions,
+  };
+}
+
+/**
+ * Backward-compatible migration: convert legacy flat `AiChatMessage[]` array
+ * stored per vehicleId into a `VehicleChatSessionsState` with 1 initial ChatSession.
+ */
+export function migrateVehicleChatEntry(
+  rawEntry: unknown
+): { state: VehicleChatSessionsState; didMigrate: boolean } {
+  // Legacy format: plain array of AiChatMessage[]
+  if (Array.isArray(rawEntry)) {
+    const legacyMessages = rawEntry.filter(
+      (m): m is AiChatMessage =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        typeof (m as AiChatMessage).id === 'string' &&
+        ((m as AiChatMessage).role === 'user' ||
+          (m as AiChatMessage).role === 'assistant')
+    );
+
+    if (legacyMessages.length === 0) {
+      return {
+        state: { activeSessionId: null, sessions: [] },
+        didMigrate: true,
+      };
+    }
+
+    const firstUser = legacyMessages.find((m) => m.role === 'user');
+    const createdAt = legacyMessages[0]?.createdAt ?? new Date().toISOString();
+    const updatedAt =
+      legacyMessages[legacyMessages.length - 1]?.createdAt ?? createdAt;
+    const migratedSession: ChatSession = {
+      id: `sess-migrated-${Date.now()}`,
+      title: firstUser
+        ? deriveChatSessionTitle(
+            firstUser.text,
+            Boolean(firstUser.hadImage || firstUser.imageThumbnail)
+          )
+        : 'Cuộc trò chuyện trước đây',
+      createdAt,
+      updatedAt,
+      messages: legacyMessages,
+    };
+
+    return {
+      state: normalizeVehicleChatState({
+        activeSessionId: migratedSession.id,
+        sessions: [migratedSession],
+      }),
+      didMigrate: true,
+    };
+  }
+
+  // Modern format: VehicleChatSessionsState
+  if (rawEntry && typeof rawEntry === 'object') {
+    const candidate = rawEntry as Partial<VehicleChatSessionsState>;
+    if (Array.isArray(candidate.sessions)) {
+      return {
+        state: normalizeVehicleChatState({
+          activeSessionId:
+            typeof candidate.activeSessionId === 'string'
+              ? candidate.activeSessionId
+              : null,
+          sessions: candidate.sessions,
+        }),
+        didMigrate: false,
+      };
+    }
+  }
+
+  return {
+    state: { activeSessionId: null, sessions: [] },
+    didMigrate: false,
+  };
+}
 
 function loadAllChatsMap(): StoredChatsMap {
   if (typeof window === 'undefined') return {};
@@ -133,37 +327,59 @@ function persistAllChatsMap(map: StoredChatsMap): void {
   try {
     window.localStorage.setItem(AI_CHATS_STORAGE_KEY, JSON.stringify(map));
   } catch {
-    // QuotaExceededError fallback: strip older thumbnails and retry
-    const slimMap: StoredChatsMap = {};
-    for (const [vid, msgs] of Object.entries(map)) {
-      slimMap[vid] = msgs.slice(-12).map((m, idx, arr) => ({
-        ...m,
-        imageThumbnail: idx >= arr.length - 3 ? m.imageThumbnail : undefined,
-      }));
+    // QuotaExceededError fallback: strip all inline thumbnails across every vehicle while preserving text & `[Đã gửi 1 ảnh]` flags
+    const slimMap: Record<string, VehicleChatSessionsState> = {};
+    for (const [vid, entry] of Object.entries(map)) {
+      const { state } = migrateVehicleChatEntry(entry);
+      slimMap[vid] = normalizeVehicleChatState(state, true);
     }
     try {
       window.localStorage.setItem(AI_CHATS_STORAGE_KEY, JSON.stringify(slimMap));
     } catch {
-      // Ignore if browser storage is completely full
+      // Last-resort cap: keep only latest 8 sessions per vehicle without thumbnails
+      for (const vid of Object.keys(slimMap)) {
+        slimMap[vid] = {
+          ...slimMap[vid],
+          sessions: slimMap[vid].sessions.slice(0, 8),
+        };
+      }
+      try {
+        window.localStorage.setItem(
+          AI_CHATS_STORAGE_KEY,
+          JSON.stringify(slimMap)
+        );
+      } catch {
+        // Ignore if browser storage is completely exhausted
+      }
     }
   }
 }
 
-export function loadVehicleChatHistory(vehicleId: string): AiChatMessage[] {
-  if (!vehicleId) return [];
+export function loadVehicleChatSessions(
+  vehicleId: string
+): VehicleChatSessionsState {
+  if (!vehicleId) {
+    return { activeSessionId: null, sessions: [] };
+  }
   const map = loadAllChatsMap();
-  const list = map[vehicleId];
-  return Array.isArray(list) ? list : [];
+  const { state, didMigrate } = migrateVehicleChatEntry(map[vehicleId]);
+  if (didMigrate) {
+    map[vehicleId] = state;
+    persistAllChatsMap(map);
+  }
+  return state;
 }
 
-export function saveVehicleChatHistory(
+export function saveVehicleChatSessions(
   vehicleId: string,
-  messages: AiChatMessage[]
-): void {
-  if (!vehicleId) return;
+  state: VehicleChatSessionsState
+): VehicleChatSessionsState {
+  const normalized = normalizeVehicleChatState(state);
+  if (!vehicleId) return normalized;
   const map = loadAllChatsMap();
-  map[vehicleId] = messages.slice(-MAX_STORED_MESSAGES_PER_VEHICLE);
+  map[vehicleId] = normalized;
   persistAllChatsMap(map);
+  return normalized;
 }
 
 export function clearVehicleChatHistory(vehicleId: string): void {

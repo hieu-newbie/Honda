@@ -272,6 +272,7 @@ export interface AiChatMessage {
   role: 'user' | 'assistant';
   text: string;
   imageThumbnail?: string;
+  hadImage?: boolean;
   imageMeta?: string;
   modelUsed?: string;
   logExtract?: ExtractedLogDraft | null;
@@ -282,6 +283,19 @@ export interface AiChatMessage {
   fuelSavedLogId?: string | null;
   sourceUserMsgId?: string;
   createdAt: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: AiChatMessage[];
+}
+
+export interface VehicleChatSessionsState {
+  activeSessionId: string | null;
+  sessions: ChatSession[];
 }
 
 export interface VehicleAiScheduleContext {
